@@ -497,6 +497,7 @@ class PersonIn(BaseModel):
 class PersonPatch(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     kind: Literal["person", "animal"] | None = None
+    # a photo they're tagged in; null goes back to the first photo they were tagged in
     cover_media_id: int | None = None
 
 
@@ -537,6 +538,11 @@ def patch_person(person_id: int, body: PersonPatch, conn: ConnDep) -> dict[str, 
         raise HTTPException(422, "name is required")
     if fields.get("cover_media_id") is not None:
         _require_media(conn, fields["cover_media_id"])
+        if not conn.execute(
+            "SELECT 1 FROM media_people WHERE media_id = ? AND person_id = ?",
+            (fields["cover_media_id"], person_id),
+        ).fetchone():
+            raise HTTPException(422, f"{person['name']} isn't tagged in that photo.")
     try:
         repo.update_person(conn, person_id, **fields)
     except sqlite3.IntegrityError as exc:

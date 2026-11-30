@@ -86,6 +86,40 @@ export async function pickPerson({ contains = [] } = {}) {
   return createPerson(name, kind);
 }
 
+// ------------------------------------------------------------------ card photo
+
+const COVER_CHOICES = 500;
+
+/**
+ * Pick the photo on someone's card, from the photos they're tagged in.
+ * @returns {Promise<{media_id: number|null}|null>} the photo (null id: back to the first
+ *   photo they were tagged in), or null when cancelled
+ */
+export async function pickCover(person) {
+  const d = document.getElementById("cover-picker");
+  const list = d.querySelector("#cover-choices");
+  const page = await api.media({ person: person.id, kind: "image" }, null, COVER_CHOICES);
+  d.querySelector("#cover-picker-title").textContent = `Choose ${person.name}'s photo`;
+  // Only offered while a photo other than the default one is picked.
+  d.querySelector("#cover-reset").hidden = person.cover_media_id === null || person.cover_media_id !== person.cover_id;
+  list.replaceChildren(...page.items.map((m) => {
+    const current = m.id === person.cover_id;
+    return h("button", {
+      type: "submit", value: `m:${m.id}`, "aria-current": String(current),
+      "aria-label": `${m.original_name}${current ? " (the photo now)" : ""}`, title: m.original_name,
+    }, h("img", { src: m.thumb_url, alt: "", loading: "lazy" }), current ? icon("check") : null);
+  }));
+  if (!page.items.length) list.append(h("p.muted", { text: `No photos of ${person.name} yet.` }));
+
+  const result = closed(d);
+  d.showModal();
+  (list.querySelector('[aria-current="true"]') ?? list.querySelector("button"))?.focus();
+  const value = await result;
+  if (value === "reset") return { media_id: null };
+  if (value.startsWith("m:")) return { media_id: Number(value.slice(2)) };
+  return null;
+}
+
 // ------------------------------------------------------------------ add / edit form
 
 /** @returns {Promise<{name: string, kind: string} | null>} */

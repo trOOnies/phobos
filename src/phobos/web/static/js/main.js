@@ -11,7 +11,7 @@ import { exitApp } from "./exit.js";
 import { MediaGrid } from "./grid.js";
 import { filesFromDrop, renderImport, uploader } from "./importer.js";
 import { renderMetrics } from "./metrics.js";
-import { invalidatePeople, kindIcon, kindLabel, personForm, renderPeople } from "./people.js";
+import { invalidatePeople, kindIcon, kindLabel, personForm, pickCover, renderPeople } from "./people.js";
 import { editPlace, invalidatePlaces, placeFilter, shortPlace } from "./places.js";
 import {
   albumToast, button, confirmDialog, debounce, formatMonth, formatShortMonth, h, icon, plural, promptDialog,
@@ -390,6 +390,22 @@ async function personView(personId, search) {
       } catch (err) { toastError(err); }
     },
   });
+  const changeCover = async () => {
+    try {
+      const choice = await pickCover(person);
+      if (!choice || choice.media_id === person.cover_id) return;
+      await api.patch(`/api/people/${personId}`, { cover_media_id: choice.media_id });
+      invalidatePeople();
+      toast(`${person.name}'s photo updated`);
+      render();
+    } catch (err) { toastError(err); }
+  };
+  // Their card photo, next to the name; clicking it changes it.
+  const avatar = person.cover_id
+    ? h("button.person-avatar", { type: "button", onclick: changeCover, "aria-label": `Change ${person.name}'s photo`, title: "Change photo" },
+      h("img", { src: `/api/media/${person.cover_id}/thumb`, alt: "" }))
+    : null;
+  const cover = person.cover_id ? button("Change photo", { icon: "image", onclick: changeCover }) : null;
   const del = button("Remove", {
     icon: "trash",
     onclick: async () => {
@@ -403,11 +419,11 @@ async function personView(personId, search) {
   });
   await libraryView({
     title: person.name, filter: { person: personId, ...search }, ctx: "person", places: true,
-    head: [back],
+    head: [back, avatar].filter(Boolean),
     empty: search.q || search.tag || search.country || search.city ? emptyState("search", "No matches.")
       : emptyState(kindIcon(person.kind), `No photos of ${person.name} yet. Open a photo and press T to draw a box around their face.`),
-    // "You" is built in: it can't be renamed or removed.
-    extra: h("div.row", { style: "margin-bottom:14px" }, kind, person.is_self ? null : edit, person.is_self ? null : del),
+    // "You" is built in: it can't be renamed or removed (but its photo can change).
+    extra: h("div.row", { style: "margin-bottom:14px" }, kind, cover, person.is_self ? null : edit, person.is_self ? null : del),
   });
   current.person = person;
 }

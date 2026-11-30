@@ -183,6 +183,12 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE media_analysis ADD COLUMN screens TEXT;
     """,
+    # 10 - when someone was tagged in a photo: the first one is their cover until another
+    # is picked. Older tags didn't record it; the photo's import time stands in.
+    """
+    ALTER TABLE media_people ADD COLUMN tagged_at TEXT;
+    UPDATE media_people SET tagged_at = (SELECT imported_at FROM media WHERE id = media_id);
+    """,
 ]
 
 

@@ -393,9 +393,10 @@ SELECT p.id, p.name, p.kind, p.is_self, p.created_at, p.cover_media_id,
        COALESCE(
          (SELECT m.id FROM media m JOIN media_people mp ON mp.media_id = m.id
            WHERE m.id = p.cover_media_id AND mp.person_id = p.id AND m.deleted_at IS NULL),
+         -- else the first photo they were tagged in (still tagged and not trashed)
          (SELECT m.id FROM media_people mp JOIN media m ON m.id = mp.media_id
            WHERE mp.person_id = p.id AND m.deleted_at IS NULL
-           ORDER BY m.taken_at DESC, m.id DESC LIMIT 1)
+           ORDER BY mp.tagged_at, mp.rowid LIMIT 1)
        ) AS cover_id
 FROM people p
 """
@@ -478,15 +479,28 @@ def media_people(conn: sqlite3.Connection, media_id: int) -> list[dict[str, Any]
 
 
 def set_face(
-    conn: sqlite3.Connection, media_id: int, person_id: int, face: dict[str, float]
+    conn: sqlite3.Connection,
+    media_id: int,
+    person_id: int,
+    face: dict[str, float],
+    *,
+    tagged_at: str | None = None,
 ) -> None:
-    """Tag someone in a photo by where their face is, or move their box."""
+    """Tag someone in a photo by where their face is, or move their box (which keeps
+    when they were tagged: ``tagged_at``, now by default)."""
     conn.execute(
-        "INSERT INTO media_people (media_id, person_id, face_x, face_y, face_w, face_h) "
-        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (media_id, person_id) DO UPDATE SET "
+        "INSERT INTO media_people "
+        "(media_id, person_id, face_x, face_y, face_w, face_h, tagged_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (media_id, person_id) DO UPDATE SET "
         "face_x = excluded.face_x, face_y = excluded.face_y, "
         "face_w = excluded.face_w, face_h = excluded.face_h",
-        (media_id, person_id, *(face[k] for k in FACE_KEYS)),
+        # To the microsecond: several tags a second still keep their order.
+        (
+            media_id,
+            person_id,
+            *(face[k] for k in FACE_KEYS),
+            tagged_at or datetime.now().isoformat(timespec="microseconds"),
+        ),
     )
 
 
@@ -707,6 +721,12 @@ def copy_media_details(
     someone whose face was cropped out isn't tagged in the copy."""
     box = crop or (0.0, 0.0, 1.0, 1.0)
     people = media_people(conn, src_id)
+    # The copy keeps when each of them was tagged, so it stays their first photo.
+    tagged_at = dict(
+        conn.execute(
+            "SELECT person_id, tagged_at FROM media_people WHERE media_id = ?", (src_id,)
+        ).fetchall()
+    )
     copied = (
         "taken_at, taken_at_source, description, favorite, camera_make, camera_model, "
         "latitude, longitude, city, region, country, place_source"
@@ -723,7 +743,7 @@ def copy_media_details(
         )
         for p in people:
             if face := crop_face(p["face"], box):
-                set_face(conn, dst_id, p["id"], face)
+                set_face(conn, dst_id, p["id"], face, tagged_at=tagged_at.get(p["id"]))
         conn.execute(
             "INSERT OR IGNORE INTO album_media (album_id, media_id, added_at) "
             "SELECT album_id, ?, ? FROM album_media WHERE media_id = ?",

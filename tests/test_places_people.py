@@ -236,7 +236,8 @@ def test_migration_drops_tags_without_a_face_box(tmp_path: Path):
     )
     db.migrate(conn)
     rows = [tuple(r) for r in conn.execute("SELECT * FROM media_people")]
-    assert rows == [(1, rex, 0.1, 0.2, 0.3, 0.4)]
+    # Older tags didn't record when they were made: the import time stands in.
+    assert rows == [(1, rex, 0.1, 0.2, 0.3, 0.4, "2020")]
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO media_people (media_id, person_id) VALUES (2, ?)", (rex,))
     conn.close()
@@ -358,6 +359,40 @@ def test_cropped_copy_keeps_people_and_place(client: TestClient, located):
     assert [p["name"] for p in detail["people"]] == ["Rex"]
     assert (detail["city"], detail["place_source"]) == ("Buenos Aires", "gps")
     assert client.get(f"/api/people/{rex}").json()["cover_media_id"] == new["id"]
+
+
+def test_card_photo_is_the_first_photo_tagged_until_another_is_picked(client: TestClient, located):
+    rex = client.post("/api/people", json={"name": "Rex", "kind": "animal"}).json()["id"]
+    first, second, untagged = located["paris"], located["ba"], located["sea"]
+
+    def cover():
+        return client.get(f"/api/people/{rex}").json()["cover_id"]
+
+    assert cover() is None
+    tag(client, first, rex)
+    tag(client, second, rex)
+    assert cover() == first
+    # Moving the box doesn't make it a newer tag.
+    tag(client, first, rex, {"x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1})
+    assert cover() == first
+
+    # Picking another one, then going back to the first.
+    r = client.patch(f"/api/people/{rex}", json={"cover_media_id": second})
+    assert (r.json()["cover_media_id"], r.json()["cover_id"]) == (second, second)
+    r = client.patch(f"/api/people/{rex}", json={"cover_media_id": None})
+    assert (r.json()["cover_media_id"], r.json()["cover_id"]) == (None, first)
+    # Only a photo they're in.
+    r = client.patch(f"/api/people/{rex}", json={"cover_media_id": untagged})
+    assert r.status_code == 422
+    assert client.patch(f"/api/people/{rex}", json={"cover_media_id": 4242}).status_code == 404
+
+    # A cropped first photo stays the first; in the trash, the next one takes over.
+    box = {"left": 0, "top": 0, "right": 1, "bottom": 0.9}
+    r = client.post(f"/api/media/{first}/edit", json={"crop": box, "mode": "replace"})
+    cropped = r.json()["media"]["id"]
+    assert cover() == cropped
+    client.post("/api/media/actions", json={"ids": [cropped], "action": "trash"})
+    assert cover() == second
 
 
 def test_tagging_a_face(client: TestClient, located):

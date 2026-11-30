@@ -183,6 +183,18 @@
     </form>
   </dialog>
 
+  <!-- Pick the photo on a person's / pet's card -->
+  <dialog id="cover-picker" class="wide" closedby="any" aria-labelledby="cover-picker-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="cover-picker-title">Choose a photo</h2>
+      <div class="cover-choices" id="cover-choices"></div>
+      <div class="dialog-actions">
+        <button value="reset" class="btn" id="cover-reset" formnovalidate>Use the first photo they were tagged in</button>
+        <button value="" class="btn" formnovalidate>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Add or edit a person / pet -->
   <dialog id="person-form" closedby="any" aria-labelledby="person-form-title">
     <form method="dialog" class="dialog-body">
@@ -292,9 +304,10 @@
               <li>Names can be anything you like: &ldquo;Grandma Rosa&rdquo;, &ldquo;Rex&rdquo;&hellip;
                 Each name is used once, so you always get the same person.</li>
               <li><strong>You</strong> is always there: tag yourself with it. It can't be renamed or removed.</li>
-              <li><a href="#/people">People</a> lists everyone with how many photos they're in. Open someone
-                to see their photos, rename them, or pick the photo shown on their card
-                (select it and click <strong>Use as photo</strong>).</li>
+              <li><a href="#/people">People</a> lists everyone with how many photos they're in. Their card
+                shows the first photo you tagged them in. Open someone to see their photos, rename them,
+                or click <strong>Change photo</strong> (or their picture) to pick another one. You can also
+                select a photo and click <strong>Use as photo</strong>.</li>
               <li>Removing someone only forgets the name &ndash; their photos stay in your library.</li>
             </ul>
           </section>

@@ -695,6 +695,20 @@ body.closed { background: radial-gradient(ellipse at 50% 30%, #2a1424, #0b0910 7
 .kind-pill { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; min-block-size: 36px;
   border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .9rem; }
 .kind-pill svg { width: 16px; height: 16px; }
+.person-avatar { display: grid; place-items: center; width: 56px; height: 56px; padding: 0; overflow: hidden;
+  border: 2px solid var(--border); border-radius: 50%; background: var(--tile-bg); color: var(--muted); cursor: pointer; }
+.person-avatar img { width: 100%; height: 100%; object-fit: cover; }
+@media (hover: hover) { .person-avatar:hover { border-color: var(--accent); } }
+.cover-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px;
+  max-height: 60dvh; overflow-y: auto; }
+.cover-choices button { position: relative; aspect-ratio: 1; padding: 0; overflow: hidden; border: 3px solid transparent;
+  border-radius: 10px; background: var(--tile-bg); cursor: pointer; }
+.cover-choices button img { width: 100%; height: 100%; object-fit: cover; }
+.cover-choices button[aria-current="true"] { border-color: var(--accent); }
+.cover-choices button[aria-current="true"] svg { position: absolute; right: 4px; top: 4px; width: 18px; height: 18px;
+  padding: 2px; border-radius: 50%; background: var(--accent); color: #fff; }
+@media (hover: hover) { .cover-choices button:hover:not([aria-current="true"]) { border-color: var(--border); } }
+
 .person-choices button img, .person-choices .ph { border-radius: 50% !important; }
 .person-choices .ph { display: grid; place-items: center; color: var(--muted); }
 .person-choices .ph svg { width: 20px; height: 20px; }
