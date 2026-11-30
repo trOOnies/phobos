@@ -25,6 +25,14 @@ def upload(client: TestClient, path: Path) -> int:
     return r.json()["media_id"]
 
 
+FACE = {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}
+
+
+def tag(client: TestClient, media_id: int, person_id: int, face: dict | None = None):
+    """Tag someone in a photo by a box around their face."""
+    return client.put(f"/api/media/{media_id}/people/{person_id}", json={"face": face or FACE})
+
+
 def ids_of(client: TestClient, **params) -> list[int]:
     r = client.get("/api/media", params=params)
     assert r.status_code == 200, r.text
@@ -201,6 +209,39 @@ def test_migration_turns_an_existing_you_into_the_built_in_one(tmp_path: Path):
     conn.close()
 
 
+def test_migration_drops_tags_without_a_face_box(tmp_path: Path):
+    path = tmp_path / "old.db"
+    conn = db.connect(path)
+    for version, script in enumerate(db.MIGRATIONS[:7], start=1):
+        for statement in filter(str.strip, script.split(";")):
+            conn.execute(statement)
+        conn.execute(f"PRAGMA user_version = {version}")
+    for i, kind in enumerate(("image", "image", "video"), start=1):
+        conn.execute(
+            "INSERT INTO media (sha256, kind, rel_path, original_name, mime, size, taken_at, "
+            "taken_at_source, imported_at) VALUES "
+            f"('{i}', '{kind}', '{i}', '{i}', 'x', 1, '2020', 'exif', '2020')"
+        )
+    rex = conn.execute(
+        "INSERT INTO people (name, kind, created_at) VALUES ('Rex', 'animal', '2020')"
+    ).lastrowid
+    conn.executemany(
+        "INSERT INTO media_people (media_id, person_id, face_x, face_y, face_w, face_h) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (1, rex, 0.1, 0.2, 0.3, 0.4),
+            (2, rex, None, None, None, None),
+            (3, rex, None, None, None, None),
+        ],
+    )
+    db.migrate(conn)
+    rows = [tuple(r) for r in conn.execute("SELECT * FROM media_people")]
+    assert rows == [(1, rex, 0.1, 0.2, 0.3, 0.4)]
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO media_people (media_id, person_id) VALUES (2, ?)", (rex,))
+    conn.close()
+
+
 # ------------------------------------------------------------------ people & pets
 
 
@@ -248,8 +289,7 @@ def test_you_is_built_in(client: TestClient, located):
     assert client.patch(f"/api/people/{rex}", json={"name": "YOU"}).status_code == 409
     # ...but it can be tagged and given a photo, like anyone else.
     mid = located["ba"]
-    body = {"ids": [mid], "action": "add_person", "person_id": pid}
-    assert client.post("/api/media/actions", json=body).json()["affected"] == 1
+    assert tag(client, mid, pid).status_code == 200
     assert (
         client.patch(f"/api/people/{pid}", json={"name": "You", "cover_media_id": mid}).json()[
             "cover_id"
@@ -271,17 +311,17 @@ def test_tagging_people_in_photos(client: TestClient, located):
         body = {"ids": ids, "action": action, "person_id": person}
         return client.post("/api/media/actions", json=body)
 
-    assert act("add_person", [both, only_rex], rex).json()["affected"] == 2
-    assert act("add_person", [both], rex).json()["affected"] == 0  # already there
-    assert act("add_person", [both], rosa).json()["affected"] == 1
-    assert act("add_person", [both], 4242).status_code == 404
-    r = client.post("/api/media/actions", json={"ids": [both], "action": "add_person"})
-    assert r.status_code == 422
+    for mid, pid in [(both, rex), (only_rex, rex), (both, rosa)]:
+        assert tag(client, mid, pid).status_code == 200
+    # Tagging needs a face box: there's no way to tag without one.
+    assert act("add_person", [both], rex).status_code == 422
+    assert client.put(f"/api/media/{both}/people/{rex}", json={"face": None}).status_code == 422
+    assert client.put(f"/api/media/{both}/people/{rex}", json={}).status_code == 422
 
     item = client.get(f"/api/media/{both}").json()
     assert item["people"] == [
-        {"id": rex, "name": "Rex", "kind": "animal", "face": None},
-        {"id": rosa, "name": "Rosa", "kind": "person", "face": None},
+        {"id": rex, "name": "Rex", "kind": "animal", "face": FACE},
+        {"id": rosa, "name": "Rosa", "kind": "person", "face": FACE},
     ]
     assert sorted(ids_of(client, person=rex)) == sorted([both, only_rex])
     assert ids_of(client, person=rosa) == [both]
@@ -308,7 +348,7 @@ def test_tagging_people_in_photos(client: TestClient, located):
 def test_cropped_copy_keeps_people_and_place(client: TestClient, located):
     rex = client.post("/api/people", json={"name": "Rex", "kind": "animal"}).json()["id"]
     src = located["ba"]
-    client.post("/api/media/actions", json={"ids": [src], "action": "add_person", "person_id": rex})
+    tag(client, src, rex)
     client.patch(f"/api/people/{rex}", json={"cover_media_id": src})
     box = {"left": 0, "top": 0, "right": 0.5, "bottom": 0.5}
     r = client.post(f"/api/media/{src}/edit", json={"crop": box, "mode": "replace"})
@@ -324,30 +364,19 @@ def test_tagging_a_face(client: TestClient, located):
     rosa = client.post("/api/people", json={"name": "Rosa"}).json()["id"]
     rex = client.post("/api/people", json={"name": "Rex", "kind": "animal"}).json()["id"]
     mid = located["ba"]
-    url = f"/api/media/{mid}/people/{rosa}"
 
     # Marking a face tags someone who wasn't in the photo yet.
-    face = {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}
-    r = client.put(url, json={"face": face})
+    r = tag(client, mid, rosa)
     assert r.status_code == 200, r.text
-    assert r.json()["people"] == [{"id": rosa, "name": "Rosa", "kind": "person", "face": face}]
+    assert r.json()["people"] == [{"id": rosa, "name": "Rosa", "kind": "person", "face": FACE}]
     assert ids_of(client, person=rosa) == [mid]
 
-    # Moving it, and someone tagged the old way gets a box too.
+    # Moving it.
     moved = {"x": 0.5, "y": 0.5, "w": 0.25, "h": 0.25}
-    client.put(url, json={"face": moved})
-    body = {"ids": [mid], "action": "add_person", "person_id": rex}
-    client.post("/api/media/actions", json=body)
+    tag(client, mid, rosa, moved)
+    tag(client, mid, rex)
     people = {p["id"]: p for p in client.get(f"/api/media/{mid}").json()["people"]}
-    assert (people[rosa]["face"], people[rex]["face"]) == (moved, None)
-    client.put(f"/api/media/{mid}/people/{rex}", json={"face": face})
-    people = {p["id"]: p for p in client.get(f"/api/media/{mid}").json()["people"]}
-    assert people[rex]["face"] == face
-
-    # null forgets the box but keeps the person.
-    r = client.put(url, json={"face": None})
-    assert {p["id"]: p["face"] for p in r.json()["people"]}[rosa] is None
-    assert ids_of(client, person=rosa) == [mid]
+    assert (people[rosa]["face"], people[rex]["face"]) == (moved, FACE)
 
     # Removing the person removes their box.
     body = {"ids": [mid], "action": "remove_person", "person_id": rex}
@@ -373,31 +402,23 @@ def test_face_validation(client: TestClient, located, face):
 
 def test_face_needs_a_real_photo_and_person(client: TestClient, located, src_dir: Path):
     rosa = client.post("/api/people", json={"name": "Rosa"}).json()["id"]
-    face = {"face": {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}}
-    assert client.put(f"/api/media/424242/people/{rosa}", json=face).status_code == 404
-    assert client.put(f"/api/media/{located['ba']}/people/4242", json=face).status_code == 404
+    assert tag(client, 424242, rosa).status_code == 404
+    assert tag(client, located["ba"], 4242).status_code == 404
 
+    # Videos can't have boxes, so nobody can be tagged in them.
     video = src_dir / "clip.mp4"
     video.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
     vid = upload(client, video)
-    assert client.put(f"/api/media/{vid}/people/{rosa}", json=face).status_code == 422
-    # A video can still have people, just not boxes.
-    assert client.put(f"/api/media/{vid}/people/{rosa}", json={"face": None}).status_code == 200
+    assert tag(client, vid, rosa).status_code == 422
+    assert client.get(f"/api/media/{vid}").json()["people"] == []
 
 
 def test_cropping_moves_face_boxes(client: TestClient, located):
     inside = client.post("/api/people", json={"name": "Inside"}).json()["id"]
     outside = client.post("/api/people", json={"name": "Outside"}).json()["id"]
-    plain = client.post("/api/people", json={"name": "Plain"}).json()["id"]
     src = located["ba"]
-    client.put(
-        f"/api/media/{src}/people/{inside}", json={"face": {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}}
-    )
-    client.put(
-        f"/api/media/{src}/people/{outside}",
-        json={"face": {"x": 0.7, "y": 0.7, "w": 0.2, "h": 0.2}},
-    )
-    client.put(f"/api/media/{src}/people/{plain}", json={"face": None})
+    tag(client, src, inside, {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2})
+    tag(client, src, outside, {"x": 0.7, "y": 0.7, "w": 0.2, "h": 0.2})
 
     box = {"left": 0, "top": 0, "right": 0.5, "bottom": 0.5}
     r = client.post(f"/api/media/{src}/edit", json={"crop": box, "mode": "copy"})
@@ -406,11 +427,9 @@ def test_cropping_moves_face_boxes(client: TestClient, located):
         p["name"]: p["face"]
         for p in client.get(f"/api/media/{r.json()['media']['id']}").json()["people"]
     }
-    # Everyone stays tagged; the box inside the crop is scaled to the new picture.
-    assert people.keys() == {"Inside", "Outside", "Plain"}
+    # The box inside the crop is scaled to the new picture; a face cropped out isn't tagged.
+    assert people.keys() == {"Inside"}
     assert people["Inside"] == pytest.approx({"x": 0.2, "y": 0.2, "w": 0.4, "h": 0.4})
-    assert people["Outside"] is None
-    assert people["Plain"] is None
 
 
 def test_crop_face_keeps_a_mostly_visible_face():
@@ -426,14 +445,18 @@ def test_crop_face_keeps_a_mostly_visible_face():
 def test_purging_media_removes_its_people_links(client: TestClient, located):
     rex = client.post("/api/people", json={"name": "Rex"}).json()["id"]
     mid = located["sea"]
-    client.post("/api/media/actions", json={"ids": [mid], "action": "add_person", "person_id": rex})
+    tag(client, mid, rex)
     client.post("/api/media/actions", json={"ids": [mid], "action": "trash"})
     client.post("/api/media/actions", json={"ids": [mid], "action": "purge"})
     assert client.get(f"/api/people/{rex}").json()["count"] == 0
     with pytest.raises(sqlite3.IntegrityError):
         conn = db.connect(client.app.state.library.settings.db_path)  # type: ignore[attr-defined]
         try:
-            conn.execute("INSERT INTO media_people (media_id, person_id) VALUES (?, ?)", (mid, rex))
+            conn.execute(
+                "INSERT INTO media_people (media_id, person_id, face_x, face_y, face_w, face_h) "
+                "VALUES (?, ?, 0, 0, 1, 1)",
+                (mid, rex),
+            )
         finally:
             conn.close()
 
@@ -441,7 +464,8 @@ def test_purging_media_removes_its_people_links(client: TestClient, located):
 def test_metrics_count_places_and_people(client: TestClient, located):
     rex = client.post("/api/people", json={"name": "Rex", "kind": "animal"}).json()["id"]
     ids = [located["ba"], located["none"]]
-    client.post("/api/media/actions", json={"ids": ids, "action": "add_person", "person_id": rex})
+    for mid in ids:
+        tag(client, mid, rex)
     m = client.get("/api/metrics").json()
     t = m["totals"]
     # The built-in "You" isn't counted until it's tagged in something.

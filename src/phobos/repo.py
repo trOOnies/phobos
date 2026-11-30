@@ -460,8 +460,8 @@ FACE_KEYS = ("x", "y", "w", "h")
 
 
 def media_people(conn: sqlite3.Connection, media_id: int) -> list[dict[str, Any]]:
-    """Who is in an item, each with ``face`` ({x, y, w, h} fractions of the upright
-    picture) when their face has been marked, else None."""
+    """Who is in a photo, each with ``face``: where it is, as {x, y, w, h} fractions of
+    the upright picture."""
     rows = conn.execute(
         "SELECT p.id, p.name, p.kind, mp.face_x, mp.face_y, mp.face_w, mp.face_h "
         "FROM people p JOIN media_people mp ON mp.person_id = p.id "
@@ -471,24 +471,21 @@ def media_people(conn: sqlite3.Connection, media_id: int) -> list[dict[str, Any]
     out = []
     for r in rows:
         d = dict(r)
-        face = {k: d.pop(f"face_{k}") for k in FACE_KEYS}
-        d["face"] = face if face["w"] is not None else None
+        d["face"] = {k: d.pop(f"face_{k}") for k in FACE_KEYS}
         out.append(d)
     return out
 
 
 def set_face(
-    conn: sqlite3.Connection, media_id: int, person_id: int, face: dict[str, float] | None
+    conn: sqlite3.Connection, media_id: int, person_id: int, face: dict[str, float]
 ) -> None:
-    """Mark where someone's face is in a photo (tagging them if they weren't yet);
-    ``None`` keeps them tagged but forgets the face."""
-    values = [face[k] for k in FACE_KEYS] if face else [None] * 4
+    """Tag someone in a photo by where their face is, or move their box."""
     conn.execute(
         "INSERT INTO media_people (media_id, person_id, face_x, face_y, face_w, face_h) "
         "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (media_id, person_id) DO UPDATE SET "
         "face_x = excluded.face_x, face_y = excluded.face_y, "
         "face_w = excluded.face_w, face_h = excluded.face_h",
-        (media_id, person_id, *values),
+        (media_id, person_id, *(face[k] for k in FACE_KEYS)),
     )
 
 
@@ -504,20 +501,6 @@ def crop_face(
         return None
     bw, bh = right - left, bottom - top
     return {"x": (x1 - left) / bw, "y": (y1 - top) / bh, "w": (x2 - x1) / bw, "h": (y2 - y1) / bh}
-
-
-def add_person(conn: sqlite3.Connection, ids: Sequence[int], person_id: int) -> int:
-    """Mark that someone is in these items; returns how many weren't marked yet."""
-    if not ids:
-        return 0
-    with transaction(conn):
-        before = conn.total_changes
-        conn.executemany(
-            "INSERT OR IGNORE INTO media_people (media_id, person_id) "
-            "SELECT id, ? FROM media WHERE id = ?",
-            [(person_id, i) for i in ids],
-        )
-        return conn.total_changes - before
 
 
 def remove_person(conn: sqlite3.Connection, ids: Sequence[int], person_id: int) -> int:
@@ -719,8 +702,8 @@ def copy_media_details(
     crop: tuple[float, float, float, float] | None = None,
 ) -> None:
     """Give an edited copy the original's date, description, favorite, place, tags,
-    people and albums. Marked faces move with ``crop`` (the box the copy was cut
-    from); a face that was cropped out is forgotten, but the person stays tagged."""
+    people and albums. Face boxes move with ``crop`` (the box the copy was cut from);
+    someone whose face was cropped out isn't tagged in the copy."""
     box = crop or (0.0, 0.0, 1.0, 1.0)
     people = media_people(conn, src_id)
     copied = (
@@ -738,7 +721,8 @@ def copy_media_details(
             (dst_id, src_id),
         )
         for p in people:
-            set_face(conn, dst_id, p["id"], p["face"] and crop_face(p["face"], box))
+            if face := crop_face(p["face"], box):
+                set_face(conn, dst_id, p["id"], face)
         conn.execute(
             "INSERT OR IGNORE INTO album_media (album_id, media_id, added_at) "
             "SELECT album_id, ?, ? FROM album_media WHERE media_id = ?",

@@ -1,11 +1,11 @@
 // Full-screen viewer (<dialog> opened with showModal()).
-// Keys: ←/→ navigate, F favorite, I info, P people & pets, T tag a face, A add to album,
-// E edit (crop), Del trash, Esc close.
+// Keys: ←/→ navigate, F favorite, I info, T tag a person or pet (box around a face),
+// A add to album, E edit (crop), Del trash, Esc close.
 
 import { api } from "./api.js";
 import { CropEditor } from "./editor.js";
 import { FaceLayer } from "./faces.js";
-import { createPerson, findPerson, invalidatePeople, kindIcon, loadPeople, pickPerson } from "./people.js";
+import { invalidatePeople, kindIcon, pickPerson } from "./people.js";
 import { editPlace, formatPlace, invalidatePlaces, placeHref } from "./places.js";
 import {
   albumToast, formatBytes, formatDateTime, formatDuration, formatLongDate, h, icon, toast, toastError,
@@ -27,9 +27,6 @@ export class Viewer {
     this.detail = null; // full record of the current item (tags, albums)
     this.btn = Object.fromEntries([...this.dialog.querySelectorAll("[data-v]")].map((b) => [b.dataset.v, b]));
     // Name suggestions for the people & pets field.
-    this.names = h("datalist", { id: "people-names" });
-    this.dialog.append(this.names);
-    this.focusPeople = false; // put the cursor back in the people field after a re-render
     this.faces = null; // FaceLayer over the current photo
 
     try { this.info.hidden = localStorage.getItem(INFO_KEY) !== "1"; } catch { /* storage unavailable */ }
@@ -76,7 +73,7 @@ export class Viewer {
     if (this.editor.open || this.faces?.drawing) return;
     if (e.target.closest("input, textarea")) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const map = { ArrowLeft: "prev", ArrowRight: "next", f: "favorite", i: "info", p: "people", t: "face", a: "album", e: "edit", Delete: "trash" };
+    const map = { ArrowLeft: "prev", ArrowRight: "next", f: "favorite", i: "info", t: "face", a: "album", e: "edit", Delete: "trash" };
     const action = map[e.key] ?? map[e.key.toLowerCase()];
     if (!action) return;
     // Let the video element handle arrow keys (seeking) when it has focus.
@@ -101,13 +98,6 @@ export class Viewer {
           return;
         }
         case "face": return this.#tagFace();
-        case "people": {
-          this.focusPeople = true; // kept until the details (with the people) have loaded
-          if (this.info.hidden) await this.#act("info");
-          this.info.querySelector(".people-input")?.focus();
-          if (this.detail) this.focusPeople = false;
-          return;
-        }
         case "favorite": {
           const updated = await api.patch(`/api/media/${item.id}`, { favorite: !item.favorite });
           this.#updated(updated);
@@ -202,8 +192,8 @@ export class Viewer {
   }
 
   /**
-   * Drag a box around a face, then say whose it is (or pass who it is, to mark or move
-   * their face). Tags them in the photo if they weren't yet.
+   * Drag a box around a face, then say whose it is (or pass who it is, to move their
+   * box). Tags them in the photo if they weren't yet.
    */
   async #tagFace(person = null) {
     const item = this.item;
@@ -212,7 +202,7 @@ export class Viewer {
     const face = await this.faces.draw(person ? `Drag a box around ${person.name}'s face` : "Drag a box around a face");
     if (!face || this.item?.id !== item.id) return;
     const who = person ?? await pickPerson({
-      title: "Whose face is this?", contains: (this.detail?.people ?? []).map((p) => p.id),
+      contains: (this.detail?.people ?? []).map((p) => p.id),
     });
     if (!who) return this.#renderFaces(); // drops the drawn box
     try {
@@ -263,7 +253,6 @@ export class Viewer {
     this.btn.download.href = item.download_url;
     this.btn.trash.hidden = !!item.deleted_at;
     this.btn.album.hidden = !!item.deleted_at;
-    this.btn.people.hidden = !!item.deleted_at;
     this.btn.face.hidden = !canTagFaces(item);
     this.btn.edit.hidden = !editable(item);
     this.btn.prev.disabled = this.idx === 0;
@@ -339,8 +328,6 @@ export class Viewer {
     const location = this.#placeSection(item, save);
     const people = this.#peopleSection(item);
 
-    // The panel is rebuilt when details load: keep a name that's being typed.
-    const typing = document.activeElement?.matches?.(".people-input") ? document.activeElement.value : null;
     this.info.replaceChildren(...[
       h("h2", { text: "Details" }),
       h("section", {}, h("span.label", { text: "Description" }), desc),
@@ -352,14 +339,6 @@ export class Viewer {
       h("section", {}, h("span.label", { text: "Albums" }),
         albums.length ? h("div.chips", {}, albums) : h("span", { text: "Not in any album", style: "color:#9a929c" })),
     ].filter(Boolean));
-    const peopleInput = this.info.querySelector(".people-input");
-    if (typing !== null && peopleInput) {
-      peopleInput.value = typing;
-      peopleInput.focus();
-    } else if (this.focusPeople) {
-      peopleInput?.focus();
-      if (this.detail) this.focusPeople = false;
-    }
   }
 
   /** Where it was taken: the place name (links to everything from there) and the GPS spot. */
@@ -390,80 +369,38 @@ export class Viewer {
       h("div.place-meta", {}, map, note ? h("small", { text: note }) : null, change));
   }
 
-  /** Who is in it: chips for each person or pet, and a field to add one by name. */
+  /**
+   * Who is in it: a chip for each person or pet tagged by their face (hovering one lights
+   * up their box), and a button to tag someone else. Only photos can have people.
+   */
   #peopleSection(item) {
+    if (item.kind !== "image") return null;
     const people = this.detail?.people ?? [];
-    const update = async (fn) => {
+    const remove = async (p) => {
       try {
-        await fn();
+        await api.action([item.id], "remove_person", { person_id: p.id });
         invalidatePeople();
         await this.#loadDetail();
       } catch (err) { toastError(err); }
     };
-    const add = (person) => update(async () => {
-      await api.action([item.id], "add_person", { person_id: person.id });
-      this.focusPeople = true;
-    });
-    const faces = canTagFaces(item);
-    const chips = people.map((p) => {
-      const faceLabel = p.face ? `Move ${p.name}'s face box` : `Mark where ${p.name} is`;
-      return h("span.chip", {
-        // Hovering a name lights up their box on the photo.
-        onpointerenter: () => this.faces?.highlight(p.id),
-        onpointerleave: () => this.faces?.highlight(null),
-      },
-        h("a", { href: `#/people/${p.id}`, onclick: () => this.dialog.close(), title: `Everything with ${p.name}` },
-          icon(kindIcon(p.kind)), h("span", { text: p.name })),
-        faces ? h(`button${p.face ? ".has-face" : ""}`, { type: "button", "aria-label": faceLabel, title: faceLabel,
-          onclick: () => this.#tagFace(p) }, icon("face")) : null,
-        h("button", { type: "button", "aria-label": `${p.name} isn't in this`, title: `${p.name} isn't in this`,
-          onclick: () => update(() => api.action([item.id], "remove_person", { person_id: p.id })) }, icon("close")));
-    });
-    const tagFace = faces
-      ? h("button.link-btn.tag-face", { type: "button", onclick: () => this.#tagFace() }, icon("face"), h("span", { text: "Tag a face (T)" }))
+    const editable = canTagFaces(item);
+    const chips = people.map((p) => h("span.chip", {
+      onpointerenter: () => this.faces?.highlight(p.id),
+      onpointerleave: () => this.faces?.highlight(null),
+    },
+      h("a", { href: `#/people/${p.id}`, onclick: () => this.dialog.close(), title: `Everything with ${p.name}` },
+        icon(kindIcon(p.kind)), h("span", { text: p.name })),
+      editable ? h("button", { type: "button", "aria-label": `Move ${p.name}'s face box`, title: `Move ${p.name}'s face box`,
+        onclick: () => this.#tagFace(p) }, icon("face")) : null,
+      h("button", { type: "button", "aria-label": `${p.name} isn't in this`, title: `${p.name} isn't in this`,
+        onclick: () => remove(p) }, icon("close"))));
+    const tagFace = editable
+      ? h("button.link-btn.tag-face", { type: "button", onclick: () => this.#tagFace() }, icon("face"), h("span", { text: "Tag someone (T)" }))
       : null;
-
-    const input = h("input.people-input", { placeholder: "Add a name, press Enter", maxLength: 100, list: "people-names", "aria-label": "Add a person or pet", autocomplete: "off" });
-    // Someone new: ask whether it's a person or an animal before saving the name.
-    const ask = h("div.new-kind", { hidden: true });
-    const askKind = (name) => {
-      const choose = (kind) => update(async () => {
-        const person = await createPerson(name, kind);
-        await api.action([item.id], "add_person", { person_id: person.id });
-        this.focusPeople = true;
-      });
-      ask.replaceChildren(
-        h("span", { text: `“${name}” is new. Is it a…` }),
-        h("div.row", {},
-          h("button.btn.small", { type: "button", onclick: () => choose("person") }, icon("person"), h("span", { text: "Person" })),
-          h("button.btn.small", { type: "button", onclick: () => choose("animal") }, icon("paw"), h("span", { text: "Animal" })),
-          h("button.link-btn", { type: "button", text: "Cancel", onclick: () => { ask.hidden = true; input.focus(); } })));
-      ask.hidden = false;
-      ask.querySelector("button").focus();
-    };
-    input.addEventListener("keydown", async (e) => {
-      if (e.key !== "Enter" || !input.value.trim()) return;
-      e.preventDefault();
-      const name = input.value.trim();
-      try {
-        const known = await findPerson(name);
-        if (known) {
-          if (people.some((p) => p.id === known.id)) { input.value = ""; return toast(`${known.name} is already here`); }
-          return add(known);
-        }
-        askKind(name);
-      } catch (err) { toastError(err); }
-    });
-    loadPeople().then((all) => {
-      const here = new Set(people.map((p) => p.id));
-      this.names.replaceChildren(...all.filter((p) => !here.has(p.id)).map((p) => h("option", { value: p.name })));
-    }).catch(() => { /* suggestions are optional */ });
-
+    if (!chips.length && !tagFace) return null;
     return h("section.people-field", {},
       h("span.label", { text: "People & pets" }),
       chips.length ? h("div.chips", {}, chips) : null,
-      item.deleted_at ? null : input,
-      ask,
       tagFace);
   }
 }

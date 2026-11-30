@@ -157,6 +157,27 @@ MIGRATIONS: list[str] = [
     ALTER TABLE media_people ADD COLUMN face_w REAL;
     ALTER TABLE media_people ADD COLUMN face_h REAL;
     """,
+    # 8 - everyone tagged in a photo has a face box: tags without one (and so all tags on
+    # videos) are dropped, and the box can no longer be left out
+    """
+    CREATE TABLE media_people_new (
+        media_id  INTEGER NOT NULL REFERENCES media (id) ON DELETE CASCADE,
+        person_id INTEGER NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        face_x    REAL NOT NULL,
+        face_y    REAL NOT NULL,
+        face_w    REAL NOT NULL CHECK (face_w > 0),
+        face_h    REAL NOT NULL CHECK (face_h > 0),
+        PRIMARY KEY (media_id, person_id)
+    );
+    INSERT INTO media_people_new (media_id, person_id, face_x, face_y, face_w, face_h)
+        SELECT mp.media_id, mp.person_id, mp.face_x, mp.face_y, mp.face_w, mp.face_h
+        FROM media_people mp JOIN media m ON m.id = mp.media_id
+        WHERE m.kind = 'image' AND mp.face_x IS NOT NULL AND mp.face_y IS NOT NULL
+          AND mp.face_w > 0 AND mp.face_h > 0;
+    DROP TABLE media_people;
+    ALTER TABLE media_people_new RENAME TO media_people;
+    CREATE INDEX media_people_person ON media_people (person_id);
+    """,
 ]
 
 

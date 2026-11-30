@@ -695,7 +695,6 @@ body.closed { background: radial-gradient(ellipse at 50% 30%, #2a1424, #0b0910 7
 .kind-pill { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; min-block-size: 36px;
   border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .9rem; }
 .kind-pill svg { width: 16px; height: 16px; }
-
 .person-choices button img, .person-choices .ph { border-radius: 50% !important; }
 .person-choices .ph { display: grid; place-items: center; color: var(--muted); }
 .person-choices .ph svg { width: 20px; height: 20px; }
@@ -705,9 +704,6 @@ body.closed { background: radial-gradient(ellipse at 50% 30%, #2a1424, #0b0910 7
 .kind-choice label { display: block !important; }
 
 .viewer-info .chip a { display: inline-flex; align-items: center; gap: 4px; color: #eee; text-decoration: none; }
-.new-kind { display: grid; gap: 8px; padding: 10px; border-radius: 8px; background: #221e27; }
-.new-kind .btn { background: #2c2632; border-color: #3a3340; color: #eee; }
-.new-kind .btn svg { width: 16px; height: 16px; }
 
 /* ------------------------------------------------------------------ face boxes (viewer) */
 
@@ -733,6 +729,5 @@ body.closed { background: radial-gradient(ellipse at 50% 30%, #2a1424, #0b0910 7
   display: grid; justify-items: center; padding: 8px 16px; border-radius: 12px;
   background: #1c191fe6; color: #eee; pointer-events: none; }
 .face-hint small { color: #a39aa1; }
-.viewer-info .chip button.has-face svg { color: #e48bbd; }
 .viewer-info .tag-face { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
 .viewer-info .tag-face svg { width: 16px; height: 16px; }

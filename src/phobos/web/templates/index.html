@@ -88,8 +88,7 @@
         <div class="viewer-title"><strong id="v-date"></strong><span id="v-name"></span></div>
         <button type="button" class="icon-btn" data-v="favorite" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><svg><use href="#i-heart"/></svg></button>
         <button type="button" class="icon-btn" data-v="album" aria-label="Add to album (A)" title="Add to album (A)"><svg><use href="#i-album"/></svg></button>
-        <button type="button" class="icon-btn" data-v="people" aria-label="Tag people and pets (P)" title="Tag people and pets (P)"><svg><use href="#i-person"/></svg></button>
-        <button type="button" class="icon-btn" data-v="face" aria-label="Tag a face (T)" title="Tag a face: drag a box around it (T)"><svg><use href="#i-face"/></svg></button>
+        <button type="button" class="icon-btn" data-v="face" aria-label="Tag a person or pet (T)" title="Tag a person or pet: drag a box around their face (T)"><svg><use href="#i-face"/></svg></button>
         <button type="button" class="icon-btn" data-v="edit" aria-label="Edit (E)" title="Edit: crop (E)"><svg><use href="#i-crop"/></svg></button>
         <a class="icon-btn" data-v="download" aria-label="Download original" title="Download original" download><svg><use href="#i-download"/></svg></a>
         <button type="button" class="icon-btn" data-v="trash" aria-label="Move to trash (Del)" title="Move to trash (Del)"><svg><use href="#i-trash"/></svg></button>
@@ -163,10 +162,10 @@
     </form>
   </dialog>
 
-  <!-- Person picker: who's in the selected photos -->
+  <!-- Person picker: whose face was just boxed -->
   <dialog id="person-picker" closedby="any" aria-labelledby="person-picker-title">
     <form method="dialog" class="dialog-body">
-      <h2 id="person-picker-title">Who's in these?</h2>
+      <h2 id="person-picker-title">Whose face is this?</h2>
       <input id="person-filter" type="search" placeholder="Find someone" autocomplete="off" aria-label="Find someone" hidden>
       <div class="album-choices person-choices" id="person-choices"></div>
       <fieldset class="new-person">
@@ -281,17 +280,15 @@
 
           <section class="card help-page" data-topic="people">
             <h2 tabindex="-1">People and pets</h2>
-            <p>Mark who is in a photo or video &ndash; family, friends, or a pet with a name &ndash;
+            <p>Mark who is in a photo &ndash; family, friends, or a pet with a name &ndash;
               and find all of their pictures in one place.</p>
             <ul>
-              <li>Open a photo and press <kbd>P</kbd> (or the <strong>person</strong> button). Type a name
-                and press <kbd>Enter</kbd>. Someone new? Choose <strong>Person</strong> or <strong>Animal</strong>.</li>
-              <li><strong>Tag a face:</strong> in a photo, press <kbd>T</kbd> (or the <strong>face</strong> button),
-                drag a box around someone's face and pick who it is. Open the details (<kbd>I</kbd>) to see
-                everyone's box with their name; click a name to see all of their photos.</li>
-              <li>Already tagged someone without a box? Click the <strong>face</strong> button on their name
-                in the details to mark where they are. The same button moves a box that's in the wrong place.</li>
-              <li>To tag many at once, select them and click <strong>People</strong> in the bar at the top.</li>
+              <li>Open a photo and press <kbd>T</kbd> (or the <strong>face</strong> button), drag a box
+                around someone's face and pick who it is. Someone new? Type their name and choose
+                <strong>Person</strong> or <strong>Animal</strong>.</li>
+              <li>Open the details (<kbd>I</kbd>) to see everyone's box with their name; click a name to see
+                all of their photos. The <strong>face</strong> button on a name in the details moves a box
+                that's in the wrong place.</li>
               <li>Names can be anything you like: &ldquo;Grandma Rosa&rdquo;, &ldquo;Rex&rdquo;&hellip;
                 Each name is used once, so you always get the same person.</li>
               <li><strong>You</strong> is always there: tag yourself with it. It can't be renamed or removed.</li>
@@ -354,7 +351,7 @@
               <li><strong>Save</strong> keeps the cropped photo and puts the original in the Trash, just in case.
                 <strong>Save as copy</strong> keeps both.</li>
               <li>The cropped photo keeps its date, description, place, people, tags, albums and favorite.
-                Face boxes move with the crop; a face that was cropped out loses its box, but the person stays tagged.</li>
+                Face boxes move with the crop; someone whose face was cropped out isn't tagged in the new photo.</li>
             </ul>
           </section>
 
@@ -394,8 +391,7 @@
               <dt><kbd>&larr;</kbd> <kbd>&rarr;</kbd></dt><dd>Previous / next in the viewer</dd>
               <dt><kbd>F</kbd></dt><dd>Favorite</dd>
               <dt><kbd>I</kbd></dt><dd>Show details</dd>
-              <dt><kbd>P</kbd></dt><dd>Tag people and pets</dd>
-              <dt><kbd>T</kbd></dt><dd>Tag a face (drag a box around it)</dd>
+              <dt><kbd>T</kbd></dt><dd>Tag a person or pet (drag a box around their face)</dd>
               <dt><kbd>A</kbd></dt><dd>Add to album</dd>
               <dt><kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt><dd>Move between albums in the Add to album window</dd>
               <dt><kbd>E</kbd></dt><dd>Crop the photo</dd>

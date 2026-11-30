@@ -235,7 +235,7 @@ class BulkAction(BaseModel):
     action: Literal[
         "favorite", "unfavorite", "trash", "restore", "purge",
         "add_to_album", "remove_from_album", "add_tag", "remove_tag",
-        "add_person", "remove_person", "set_place", "reset_place",
+        "remove_person", "set_place", "reset_place",
     ]  # fmt: skip
     album_id: int | None = None
     tag: str | None = Field(None, max_length=64)
@@ -253,7 +253,7 @@ def bulk_action(body: BulkAction, conn: ConnDep, library: LibraryDep) -> dict[st
         _require_album(conn, body.album_id)
     if a in ("add_tag", "remove_tag") and not (body.tag or "").strip():
         raise HTTPException(422, "tag is required")
-    if a in ("add_person", "remove_person"):
+    if a == "remove_person":
         if body.person_id is None:
             raise HTTPException(422, "person_id is required")
         _require_person(conn, body.person_id)
@@ -276,8 +276,6 @@ def bulk_action(body: BulkAction, conn: ConnDep, library: LibraryDep) -> dict[st
         n = repo.add_tag(conn, ids, body.tag)  # type: ignore[arg-type]
     elif a == "remove_tag":
         n = repo.remove_tag(conn, ids, body.tag)  # type: ignore[arg-type]
-    elif a == "add_person":
-        n = repo.add_person(conn, ids, body.person_id)  # type: ignore[arg-type]
     elif a == "remove_person":
         n = repo.remove_person(conn, ids, body.person_id)  # type: ignore[arg-type]
     elif a == "set_place":
@@ -566,18 +564,17 @@ class FaceBox(BaseModel):
 
 
 class FaceIn(BaseModel):
-    # null: keep the person tagged but forget where their face is
-    face: FaceBox | None
+    face: FaceBox
 
 
 @router.put("/media/{media_id}/people/{person_id}")
 def set_face(media_id: int, person_id: int, body: FaceIn, conn: ConnDep) -> dict[str, Any]:
-    """Tag someone's face in a photo (tagging them if they weren't yet), or move it."""
+    """Tag someone in a photo by drawing a box around their face, or move their box."""
     item = _require_media(conn, media_id)
     _require_person(conn, person_id)
-    if body.face is not None and item["kind"] != "image":
-        raise HTTPException(422, "Faces can only be marked on photos.")
-    repo.set_face(conn, media_id, person_id, body.face.model_dump() if body.face else None)
+    if item["kind"] != "image":
+        raise HTTPException(422, "People and pets can only be tagged on photos.")
+    repo.set_face(conn, media_id, person_id, body.face.model_dump())
     return serialize(_require_media(conn, media_id))
 
 

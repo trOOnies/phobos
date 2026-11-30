@@ -1,5 +1,5 @@
-// People and pets: who is in a photo or video, and (in photos, optionally) where their
-// face is - see faces.js. Names are whatever the user likes.
+// People and pets: who is in a photo, each tagged by a box around their face (see
+// faces.js). Names are whatever the user likes.
 
 import { api } from "./api.js";
 import { button, h, icon, plural, toastError } from "./ui.js";
@@ -20,10 +20,6 @@ export const kindIcon = (kind) => (kind === "animal" ? "paw" : "person");
 export const kindLabel = (kind) => (kind === "animal" ? "Animal" : "Person");
 
 const sameName = (a, b) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
-
-export async function findPerson(name) {
-  return (await loadPeople()).find((p) => sameName(p.name, name)) ?? null;
-}
 
 export async function createPerson(name, kind) {
   const person = await api.post("/api/people", { name, kind });
@@ -48,19 +44,17 @@ function cover(person, size = "") {
 // ------------------------------------------------------------------ picker
 
 /**
- * "Who's in these?" - pick someone, or add someone new.
- * @param {{count?: number, contains?: number[], title?: string}} opts  how many items; people
- *   already in them; a heading other than "Who's in this?"
+ * "Whose face is this?" - pick someone, or add someone new.
+ * @param {{contains?: number[]}} opts  people already tagged in the photo
  * @returns {Promise<object|null>} the person (created if new)
  */
-export async function pickPerson({ count = 1, contains = [], title = null } = {}) {
+export async function pickPerson({ contains = [] } = {}) {
   const d = document.getElementById("person-picker");
   const list = d.querySelector("#person-choices");
   const filter = d.querySelector("#person-filter");
   const nameInput = d.querySelector("#person-new-name");
   const people = await loadPeople();
   const already = new Set(contains);
-  d.querySelector("#person-picker-title").textContent = title ?? (count === 1 ? "Who's in this?" : `Who's in these ${count.toLocaleString()}?`);
   nameInput.value = "";
   filter.value = "";
   filter.hidden = people.length < 8;

@@ -11,7 +11,7 @@ import { exitApp } from "./exit.js";
 import { MediaGrid } from "./grid.js";
 import { filesFromDrop, renderImport, uploader } from "./importer.js";
 import { renderMetrics } from "./metrics.js";
-import { invalidatePeople, kindIcon, kindLabel, personForm, pickPerson, renderPeople } from "./people.js";
+import { invalidatePeople, kindIcon, kindLabel, personForm, renderPeople } from "./people.js";
 import { editPlace, invalidatePlaces, placeFilter, shortPlace } from "./places.js";
 import {
   albumToast, button, confirmDialog, debounce, formatMonth, formatShortMonth, h, icon, plural, promptDialog,
@@ -405,7 +405,7 @@ async function personView(personId, search) {
     title: person.name, filter: { person: personId, ...search }, ctx: "person", places: true,
     head: [back],
     empty: search.q || search.tag || search.country || search.city ? emptyState("search", "No matches.")
-      : emptyState(kindIcon(person.kind), `No photos of ${person.name} yet. Open a photo and press P, or select photos in the library and choose “People”.`),
+      : emptyState(kindIcon(person.kind), `No photos of ${person.name} yet. Open a photo and press T to draw a box around their face.`),
     // "You" is built in: it can't be renamed or removed.
     extra: h("div.row", { style: "margin-bottom:14px" }, kind, person.is_self ? null : edit, person.is_self ? null : del),
   });
@@ -505,17 +505,6 @@ function updateSelectionBar(grid) {
         if (!tag) return;
         await api.action(ids(), "add_tag", { tag });
         toast(`Tagged ${plural(grid.selected.size, "item")} “${tag}”`);
-        grid.clearSelection();
-      }) }),
-      button("People", { icon: "person", title: "Tag a person or pet in these", onclick: () => run(async () => {
-        const sel = ids();
-        const contains = current.ctx === "person" && current.person ? [current.person.id] : [];
-        const person = await pickPerson({ count: sel.length, contains });
-        invalidatePeople();
-        if (!person) return;
-        const r = await api.action(sel, "add_person", { person_id: person.id });
-        const msg = r.affected ? `Tagged ${person.name} in ${plural(r.affected, "item")}` : `${person.name} was already tagged`;
-        toast(msg, { action: "Open", onAction: () => { location.hash = `#/people/${person.id}`; } });
         grid.clearSelection();
       }) }),
       button("Place", { icon: "pin", title: "Set where these were taken", onclick: () => run(async () => {
