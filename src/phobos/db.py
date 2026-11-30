@@ -178,6 +178,11 @@ MIGRATIONS: list[str] = [
     ALTER TABLE media_people_new RENAME TO media_people;
     CREATE INDEX media_people_person ON media_people (person_id);
     """,
+    # 9 - screenshots of several monitors: a JSON list of [left, top, right, bottom]
+    # boxes (fractions), one per screen, or NULL
+    """
+    ALTER TABLE media_analysis ADD COLUMN screens TEXT;
+    """,
 ]
 
 

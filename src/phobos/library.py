@@ -339,7 +339,8 @@ class Library:
         try:
             result = analysis.analyze_image(self.original_path(item))
             fields: dict[str, Any] = {"crop": result.crop, "mean": result.mean,
-                                      "stddev": result.stddev}  # fmt: skip
+                                      "stddev": result.stddev,
+                                      "screens": result.screens}  # fmt: skip
         except FileNotFoundError:
             fields = {"error": "the file is missing from the library folder"}
         except Exception as exc:

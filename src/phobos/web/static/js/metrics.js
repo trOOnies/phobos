@@ -1,8 +1,9 @@
 // Metrics tab: library overview (tiles, items per year, file types, cameras, date
-// sources) and the cleanup tool (black borders to crop, blank/broken shots, empty,
+// sources) and the cleanup tool (black borders to crop, several screens, blank/broken shots, empty,
 // small and low-resolution files, short videos, the largest files).
 
 import { api, qs } from "./api.js";
+import { screenNames, sideBySide } from "./editor.js";
 import {
   button, confirmDialog, formatBytes, formatDuration, formatLongDate, h, icon, plural, toast, toastError,
 } from "./ui.js";
@@ -240,8 +241,8 @@ class Cleanup {
     this.progress.replaceChildren(
       h("div.row", {},
         h("span", { text: this.analysing
-          ? `Looking at your photos for black borders, blank and broken shots… ${done.toLocaleString()} of ${a.total.toLocaleString()}`
-          : `${plural(a.pending, "photo")} not checked yet for black borders, blank and broken shots.` }),
+          ? `Looking at your photos for black borders, several screens, blank and broken shots… ${done.toLocaleString()} of ${a.total.toLocaleString()}`
+          : `${plural(a.pending, "photo")} not checked yet for black borders, several screens, blank and broken shots.` }),
         toggle),
       h("div.progress", { role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Checking photos" },
         h("div", { style: `width:${pct}%` })));
@@ -293,7 +294,11 @@ class Cleanup {
     });
     list.onToggle = (id, on) => { (on ? this.selected.add(id) : this.selected.delete(id)); sync(); };
     list.sync = sync;
-    list.render({ onCrop: croppable ? (id) => this.#crop([id]) : null, onTrash: (id) => this.#trash([id]) });
+    list.render({
+      onCrop: croppable ? (id) => this.#crop([id]) : null,
+      onKeep: cat.id === "screens" ? (id, box) => this.#crop([id], () => box) : null,
+      onTrash: (id) => this.#trash([id]),
+    });
 
     const empty = !list.items.length;
     this.panel.replaceChildren(
@@ -323,8 +328,9 @@ class Cleanup {
     } catch (err) { toastError(err); }
   }
 
-  async #crop(ids) {
-    const items = ids.map((id) => this.list.items.find((i) => i.id === id)).filter((i) => i?.analysis?.crop);
+  /** Crop photos to their black-border box, or to the box ``boxOf(item)`` gives. */
+  async #crop(ids, boxOf = (item) => item.analysis?.crop) {
+    const items = ids.map((id) => this.list.items.find((i) => i.id === id)).filter((i) => i && boxOf(i));
     if (!items.length) return;
     if (items.length > 1 && !(await confirmDialog({
       title: `Crop ${plural(items.length, "photo")}?`,
@@ -334,7 +340,7 @@ class Cleanup {
     const done = [];
     for (const item of items) {
       try {
-        const { left, top, right, bottom } = item.analysis.crop;
+        const { left, top, right, bottom } = boxOf(item);
         await api.post(`/api/media/${item.id}/edit`, { crop: { left, top, right, bottom }, mode: "replace" });
         done.push(item.id);
       } catch (err) {
@@ -358,7 +364,7 @@ class Cleanup {
 }
 
 function emptyText(category, pending) {
-  if (pending && ["croppable", "blank", "broken"].includes(category)) {
+  if (pending && ["croppable", "screens", "blank", "broken"].includes(category)) {
     return "Nothing found so far. Some photos haven't been checked yet.";
   }
   return "Nothing here. All good!";
@@ -370,6 +376,10 @@ function reason(category, item, a) {
       const { left, top, right, bottom } = a.crop;
       const cut = Math.round((1 - (right - left) * (bottom - top)) * 100);
       return `Black border: ${cut}% of the picture`;
+    }
+    case "screens": {
+      const n = a.screens.length;
+      return `${n} screens ${sideBySide(a.screens) ? "side by side" : "one above the other"}`;
     }
     case "blank": return a.mean < 60 ? "Almost completely dark" : a.mean > 200 ? "Almost completely white" : "Almost a single colour";
     case "broken": return a.error ? `Can't be opened: ${a.error}` : "Can't be opened";
@@ -391,7 +401,7 @@ class CleanupList {
     this.rows = new Map();
   }
 
-  render({ onCrop, onTrash }) {
+  render({ onCrop, onKeep, onTrash }) {
     this.el.replaceChildren(...this.items.map((item) => {
       const open = () => {
         const index = this.items.findIndex((x) => x.id === item.id);
@@ -412,6 +422,10 @@ class CleanupList {
           h("span.muted", { text: meta.join(" · ") })),
         h("div.row.nowrap", {},
           onCrop ? button("Crop", { cls: "btn small", icon: "crop", onclick: () => onCrop(item.id), title: "Cut off the black border (the original goes to the Trash)" }) : null,
+          ...(onKeep && item.analysis?.screens ? screenNames(item.analysis.screens).map((name, i) => button(`Keep ${name}`, {
+            cls: "btn small", icon: "crop", onclick: () => onKeep(item.id, item.analysis.screens[i]),
+            title: `Crop to the ${name} screen (the original goes to the Trash)`,
+          })) : []),
           button("Trash", { cls: "btn small", icon: "trash", onclick: () => onTrash(item.id), title: "Move to the trash" })));
       this.rows.set(item.id, li);
       return li;

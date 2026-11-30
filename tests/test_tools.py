@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
 from conftest import make_image, make_mp4
-from phobos import repo
+from phobos import analysis, repo
 
 
 def upload(client: TestClient, path: Path) -> int:
@@ -214,3 +215,120 @@ def test_crop_refuses_videos_and_gifs(client: TestClient, items, src_dir: Path):
     gid = upload(client, gif)
     assert client.post(f"/api/media/{gid}/edit", json={"crop": box}).status_code == 400
     assert client.post("/api/media/424242/edit", json={"crop": box}).status_code == 404
+
+
+# ------------------------------------------------------------------ several screens
+
+
+def screen(size: tuple[int, int], seed: int) -> Image.Image:
+    """A made-up desktop: wallpaper, a few windows and a taskbar."""
+    rnd = random.Random(seed)
+    w, h = size
+    img = Image.new("RGB", size, tuple(rnd.randrange(40, 220) for _ in range(3)))
+    draw = ImageDraw.Draw(img)
+    for _ in range(12):
+        x, y = rnd.randrange(w), rnd.randrange(h)
+        box = (x, y, x + rnd.randrange(100, w // 2), y + rnd.randrange(80, h // 2))
+        draw.rectangle(box, fill=tuple(rnd.randrange(256) for _ in range(3)))
+    draw.rectangle((0, h - 40, w, h), fill=(30, 30, 40))
+    return img
+
+
+def desktop(path: Path, size: tuple[int, int], screens: list[tuple[tuple[int, int], Image.Image]]):
+    """A screenshot of all monitors: black where none of them is."""
+    img = Image.new("RGB", size, "black")
+    for at, shot in screens:
+        img.paste(shot, at)
+    img.save(path)
+    return path
+
+
+FHD, QHD = (1920, 1080), (2560, 1440)
+SCREENSHOTS = {
+    "smaller monitor on the left, bottoms lined up": (
+        (4480, 1440),
+        [((0, 360), FHD), ((1920, 0), QHD)],
+        [(0, 0.25, 0.429, 1), (0.429, 0, 1, 1)],
+    ),
+    "smaller monitor on the right, tops lined up": (
+        (4480, 1440),
+        [((0, 0), QHD), ((2560, 0), FHD)],
+        [(0, 0, 0.571, 1), (0.571, 0, 1, 0.75)],
+    ),
+    "laptop, monitor and a portrait monitor": (
+        (4366, 1920),
+        [((0, 1000), (1366, 768)), ((1366, 500), FHD), ((3286, 0), (1080, 1920))],
+        [(0, 0.521, 0.313, 0.921), (0.313, 0.26, 0.753, 0.823), (0.753, 0, 1, 1)],
+    ),
+    "one above the other": (
+        (2560, 2520),
+        [((320, 0), FHD), ((0, 1080), QHD)],
+        [(0.125, 0, 0.875, 0.429), (0, 0.429, 1, 1)],
+    ),
+    "two of the same size": (
+        (3840, 1080),
+        [((0, 0), FHD), ((1920, 0), FHD)],
+        [(0, 0, 0.5, 1), (0.5, 0, 1, 1)],
+    ),
+    "three of the same size": (
+        (5760, 1080),
+        [((0, 0), FHD), ((1920, 0), FHD), ((3840, 0), FHD)],
+        [(0, 0, 1 / 3, 1), (1 / 3, 0, 2 / 3, 1), (2 / 3, 0, 1, 1)],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SCREENSHOTS)
+def test_finds_the_screens_in_a_screenshot_of_several_monitors(tmp_path: Path, name):
+    size, placed, expected = SCREENSHOTS[name]
+    shots = [(at, screen(s, i)) for i, (at, s) in enumerate(placed)]
+    found = analysis.analyze_image(desktop(tmp_path / "shot.png", size, shots)).screens
+    assert found is not None
+    assert len(found) == len(expected)
+    for got, want in zip(found, expected, strict=True):
+        assert got == pytest.approx(want, abs=0.01)
+
+
+def test_one_screen_is_not_several(tmp_path: Path):
+    def screens(size, placed):
+        return analysis.analyze_image(desktop(tmp_path / "x.png", size, placed)).screens
+
+    assert screens(FHD, [((0, 0), screen(FHD, 1))]) is None
+    # A black panel in a corner isn't a missing monitor.
+    assert screens(FHD, [((0, 0), screen(FHD, 1)), ((0, 0), Image.new("RGB", (800, 400)))]) is None
+    # One very wide monitor, with nothing splitting it in the middle.
+    assert screens((3840, 1080), [((0, 0), screen((3840, 1080), 2))]) is None
+    # A picture on a black background is for "Black borders".
+    a = analysis.analyze_image(
+        desktop(tmp_path / "y.png", FHD, [((400, 200), screen((1100, 680), 3))])
+    )
+    assert (a.crop is not None, a.screens) == (True, None)
+
+
+def test_several_screens_cleanup(client: TestClient, src_dir: Path):
+    size, placed, expected = SCREENSHOTS["smaller monitor on the left, bottoms lined up"]
+    shots = [(at, screen(s, i)) for i, (at, s) in enumerate(placed)]
+    shot = upload(client, desktop(src_dir / "desktop.png", size, shots))
+    # The same picture from a camera is a panorama, not a screenshot.
+    pano_path = src_dir / "pano.jpg"
+    Image.open(src_dir / "desktop.png").save(
+        pano_path, exif=Image.open(make_image(src_dir / "cam.jpg")).getexif().tobytes()
+    )
+    upload(client, pano_path)
+    analyse_all(client)
+
+    assert category(client, "screens") == [shot]
+    got = client.get("/api/cleanup/screens").json()["items"][0]["analysis"]["screens"]
+    sides = ("left", "top", "right", "bottom")
+    assert [tuple(s[k] for k in sides) for s in got] == [
+        pytest.approx(box, abs=0.01) for box in expected
+    ]
+    assert client.get(f"/api/media/{shot}/analysis").json()["screens"] == got
+
+    # Keeping one screen: the cropped photo is just that monitor, and isn't listed any more.
+    r = client.post(f"/api/media/{shot}/edit", json={"crop": got[1], "mode": "replace"})
+    assert r.status_code == 200, r.text
+    new = r.json()["media"]
+    assert (new["width"], new["height"]) == pytest.approx(QHD, abs=8)
+    analyse_all(client)
+    assert category(client, "screens") == []

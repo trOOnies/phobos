@@ -16,6 +16,17 @@ const FULL = { l: 0, t: 0, r: 1, b: 1 };
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+/** Whether the screens of a several-screens screenshot are side by side (else stacked). */
+export const sideBySide = (screens) => screens[1].left >= screens[0].right - 1e-3;
+
+/** What to call each screen: "left", "right"... or "screen 3" when there are many. */
+export function screenNames(screens) {
+  const names = sideBySide(screens) ? ["left", "middle", "right"] : ["top", "middle", "bottom"];
+  if (screens.length === 2) return [names[0], names[2]];
+  if (screens.length === 3) return names;
+  return screens.map((_, i) => `screen ${i + 1}`);
+}
+
 export class CropEditor {
   /** @param {HTMLDialogElement} dialog  the viewer, which hosts the editor */
   constructor(dialog) {
@@ -68,6 +79,8 @@ export class CropEditor {
     }));
     const trim = button("Trim black borders", { cls: "btn small", icon: "crop", onclick: () => this.#trim() });
     const reset = button("Reset", { cls: "btn small", icon: "restore", onclick: () => { this.rect = { ...FULL }; this.#setAspect(null, this.aspectBtns[0]); } });
+    // A screenshot of several monitors: one button per screen, once the analysis is in.
+    const screens = h("div.editor-tools", { role: "group", "aria-label": "Screens", hidden: true });
 
     this.saveBtns = [
       button("Cancel", { onclick: () => this.cancel() }),
@@ -79,7 +92,8 @@ export class CropEditor {
       h("div.editor-bar", {},
         h("strong", { text: "Crop" }),
         h("div.editor-tools", { role: "group", "aria-label": "Shape" }, this.aspectBtns),
-        h("div.editor-tools", {}, trim, reset)),
+        h("div.editor-tools", {}, trim, reset),
+        screens),
       h("div.editor-stage", {}, this.wrap),
       h("div.editor-bar.bottom", {}, this.readout, h("div.editor-tools", {}, this.saveBtns)));
     this.dialog.append(this.root);
@@ -89,6 +103,24 @@ export class CropEditor {
     this.img.addEventListener("load", () => this.#draw(), { once: true });
     if (this.img.complete) this.#draw();
     this.box.focus({ preventScroll: true });
+    this.#loadScreens(screens);
+  }
+
+  async #loadScreens(group) {
+    let a;
+    try { a = await api.get(`/api/media/${this.item.id}/analysis`); } catch { return; /* optional */ }
+    if (!this.open || !group.isConnected || !a.screens) return;
+    group.replaceChildren(...screenNames(a.screens).map((name, i) => h("button.btn.small", {
+      type: "button", text: `${name[0].toUpperCase()}${name.slice(1)} screen`,
+      title: `Keep just the ${name} screen`,
+      onclick: () => {
+        const s = a.screens[i];
+        this.#setAspect(null, this.aspectBtns[0]);
+        this.rect = { l: s.left, t: s.top, r: s.right, b: s.bottom };
+        this.#draw();
+      },
+    })));
+    group.hidden = false;
   }
 
   /** Crop-box aspect in fraction units for a pixel aspect (fractions stretch with the picture). */

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -374,15 +375,19 @@ def _analysis_out(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if row is None:
         return None
     crop = None
+    sides = ("left", "top", "right", "bottom")
     if row.get("crop_left") is not None:
-        crop = {k: row[f"crop_{k}"] for k in ("left", "top", "right", "bottom")}
+        crop = {k: row[f"crop_{k}"] for k in sides}
+    screens = None
+    if row.get("screens"):
+        screens = [dict(zip(sides, box, strict=True)) for box in json.loads(row["screens"])]
     return {"crop": crop, "mean": row.get("mean"), "stddev": row.get("stddev"),
-            "error": row.get("error")}  # fmt: skip
+            "screens": screens, "error": row.get("error")}  # fmt: skip
 
 
 @router.get("/media/{media_id}/analysis")
 def media_analysis(media_id: int, conn: ConnDep, library: LibraryDep) -> dict[str, Any]:
-    """Black-border crop suggestion for one photo (analysed now if needed)."""
+    """Black-border crop suggestion and screens for one photo (analysed now if needed)."""
     item = _require_media(conn, media_id)
     if item["kind"] != "image":
         raise HTTPException(400, "only photos are analysed")
@@ -453,7 +458,9 @@ def cleanup_list(
     return {"total": repo.cleanup_count(conn, category, params), "items": items}
 
 
-_ANALYSIS_KEYS = {"crop_left", "crop_top", "crop_right", "crop_bottom", "mean", "stddev", "error"}
+_ANALYSIS_KEYS = {
+    "crop_left", "crop_top", "crop_right", "crop_bottom", "mean", "stddev", "screens", "error",
+}  # fmt: skip
 
 
 @router.post("/analysis/run")

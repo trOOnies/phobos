@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -767,15 +768,17 @@ def save_analysis(
     crop: Sequence[float] | None = None,
     mean: float | None = None,
     stddev: float | None = None,
+    screens: Sequence[Sequence[float]] | None = None,
     error: str | None = None,
 ) -> None:
     left, top, right, bottom = crop if crop else (None, None, None, None)
+    screens_json = json.dumps([[round(v, 4) for v in s] for s in screens]) if screens else None
     conn.execute(
         "INSERT OR REPLACE INTO media_analysis (media_id, sha256, version, crop_left, crop_top, "
-        "crop_right, crop_bottom, mean, stddev, error, analyzed_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (item["id"], item["sha256"], version, left, top, right, bottom, mean, stddev, error,
-         now_iso()),
+        "crop_right, crop_bottom, mean, stddev, screens, error, analyzed_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (item["id"], item["sha256"], version, left, top, right, bottom, mean, stddev,
+         screens_json, error, now_iso()),
     )  # fmt: skip
 
 
@@ -802,6 +805,15 @@ CLEANUP: dict[str, tuple[str, str, str, str, str]] = {
         _VALID_ANALYSIS,
         "a.crop_left IS NOT NULL",
         "(a.crop_right - a.crop_left) * (a.crop_bottom - a.crop_top) ASC",
+    ),
+    "screens": (
+        "Several screens",
+        "Screenshots of more than one monitor at once. Keep just the screen you need, "
+        "or move the whole thing to the trash.",
+        _VALID_ANALYSIS,
+        # Photos from a camera are panoramas, not screenshots.
+        "a.screens IS NOT NULL AND m.camera_make IS NULL AND m.camera_model IS NULL",
+        "m.taken_at DESC",
     ),
     "blank": (
         "Blank or black shots",
@@ -874,7 +886,10 @@ def cleanup_items(
     if category == "largest":
         limit = min(limit, LARGEST_LIMIT)
     cols = _M_COLUMNS
-    extra = ", a.crop_left, a.crop_top, a.crop_right, a.crop_bottom, a.mean, a.stddev, a.error"
+    extra = (
+        ", a.crop_left, a.crop_top, a.crop_right, a.crop_bottom, a.mean, a.stddev, a.screens, "
+        "a.error"
+    )
     if not CLEANUP[category][2]:
         extra = ""
     rows = conn.execute(

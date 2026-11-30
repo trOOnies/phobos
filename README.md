@@ -35,8 +35,9 @@ Your original files are never moved or changed. Phobos keeps its own organised c
 - ✂️ **Crop photos**: drag a box, pick a shape like Square or 16:9, or let Phobos trim the
   black borders around screenshots for you. Your original is kept in the Trash, just in case.
 - 📊 **Metrics and cleanup**: see how big your library is and how it grew over the years, and
-  find things you might not want to keep: screenshots with black borders, blank or broken
-  shots, empty or tiny files, accidental 1-second videos and your largest files.
+  find things you might not want to keep: screenshots with black borders, screenshots of
+  several monitors at once (keep just one screen), blank or broken shots, empty or tiny files,
+  accidental 1-second videos and your largest files.
 - 🧭 **No duplicates**: import the same photo twice (even under another name) and Phobos
   notices. It can show you which files it skipped and what they matched.
 - 🗑️ **A safety net**: deleted items wait in the Trash until you empty it.
