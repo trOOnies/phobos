@@ -473,111 +473,139 @@ function updateSelectionBar(grid) {
   selectionBar.hidden = n === 0;
   if (!n) return;
   selectionCount.textContent = `${n} selected`;
-  const ids = () => [...grid.selected];
-  const items = () => ids().map((id) => grid.index.get(id)).filter(Boolean);
-  const run = async (fn) => { try { await fn(); } catch (err) { toastError(err); } };
+  selectionActions.replaceChildren(...gridActions(grid, [...grid.selected]).map((a) => button(a.label, {
+    icon: a.icon, cls: a.cls, title: a.key ? `${a.title ?? a.label} (${KEY_NAMES[a.key] ?? a.key.toUpperCase()})` : a.title,
+    onclick: () => a.run(),
+  })));
+}
+
+const KEY_NAMES = { Delete: "Del" };
+
+/**
+ * What can be done to ``sel`` (ids) in this view: the selection bar's buttons, and the
+ * keyboard shortcuts on the selection or the focused thumbnail. ``key`` is the shortcut,
+ * the same one the viewer uses where there is one.
+ */
+function gridActions(grid, sel) {
+  const items = sel.map((id) => grid.index.get(id)).filter(Boolean);
+  const action = (label, opts, fn) => ({ label, ...opts, run: async () => { try { await fn(); } catch (err) { toastError(err); } } });
   const actions = [];
 
   if (current.ctx === "trash") {
     actions.push(
-      button("Restore", { icon: "restore", onclick: () => run(async () => {
-        const sel = ids();
+      action("Restore", { icon: "restore", key: "r" }, async () => {
         await api.action(sel, "restore");
         grid.remove(sel);
         current.afterRemove?.();
         toast(`Restored ${plural(sel.length, "item")}`);
-      }) }),
-      button("Delete forever", { cls: "btn danger", icon: "trash", onclick: () => run(async () => {
-        const sel = ids();
+      }),
+      action("Delete forever", { cls: "btn danger", icon: "trash", key: "Delete" }, async () => {
         if (!(await confirmDialog({ title: `Permanently delete ${plural(sel.length, "item")}?`, message: "The files are removed from disk. This can't be undone.", confirm: "Delete forever", danger: true }))) return;
         await api.action(sel, "purge");
         grid.remove(sel);
         current.afterRemove?.();
-      }) }),
+      }),
     );
-  } else {
-    const allFav = items().every((i) => i.favorite);
-    actions.push(
-      button(allFav ? "Unfavorite" : "Favorite", { icon: "heart", onclick: () => run(async () => {
-        const sel = ids();
-        await api.action(sel, allFav ? "unfavorite" : "favorite");
-        if (allFav && current.ctx === "favorites") grid.remove(sel);
-        else for (const it of items()) grid.update({ ...it, favorite: !allFav });
-        toast(`${allFav ? "Removed from" : "Added to"} favorites: ${plural(sel.length, "item")}`);
-        grid.clearSelection();
-      }) }),
-      button("Add to album", { icon: "album", onclick: () => run(async () => {
-        const album = await pickAlbum();
-        if (!album) return;
-        const sel = ids();
-        const r = await api.action(sel, "add_to_album", { album_id: album.id });
-        albumToast(album, { added: r.affected, count: sel.length });
-        // The library only lists items outside albums (unless the toggle is on).
-        if (current.ctx === "library" && !showAlbumItems) grid.remove(sel);
-        else grid.clearSelection();
-      }) }),
-      button("Tag", { icon: "tag", onclick: () => run(async () => {
-        const tag = await promptDialog({ title: "Add a tag", label: "Tag", confirm: "Add" });
-        if (!tag) return;
-        await api.action(ids(), "add_tag", { tag });
-        toast(`Tagged ${plural(grid.selected.size, "item")} “${tag}”`);
-        grid.clearSelection();
-      }) }),
-      button("Place", { icon: "pin", title: "Set where these were taken", onclick: () => run(async () => {
-        const sel = ids();
-        const first = items()[0] ?? {};
-        const shared = items().every((i) => i.country === first.country && i.city === first.city);
-        const answer = await editPlace({
-          title: sel.length === 1 ? "Where was this taken?" : `Where were these ${sel.length.toLocaleString()} taken?`,
-          current: shared ? first : {},
-          canReset: items().some((i) => i.place_source === "manual"),
-        });
-        if (!answer) return;
-        const r = answer.reset ? await api.action(sel, "reset_place") : await api.action(sel, "set_place", { place: answer.place });
-        invalidatePlaces();
-        toast(answer.reset ? `Back to the GPS place for ${plural(r.affected, "item")}` : `Place set for ${plural(r.affected, "item")}`);
-        render(); // filters and the place menu change
-      }) }),
-    );
-    if (current.ctx === "person" && current.person) {
-      const person = current.person;
-      if (n === 1) {
-        actions.push(button("Use as photo", { icon: "image", title: `Show this on ${person.name}'s card`, onclick: () => run(async () => {
-          await api.patch(`/api/people/${person.id}`, { cover_media_id: ids()[0] });
-          invalidatePeople();
-          toast(`${person.name}'s photo updated`);
-          grid.clearSelection();
-        }) }));
-      }
-      actions.push(button(`Not ${person.name}`, { icon: "close", title: `${person.name} isn't in these`, onclick: () => run(async () => {
-        const sel = ids();
-        await api.action(sel, "remove_person", { person_id: person.id });
-        grid.remove(sel);
-      }) }));
-    }
-    if (current.ctx === "album" && current.album) {
-      const album = current.album;
-      if (n === 1) {
-        actions.push(button("Use as cover", { icon: "image", onclick: () => run(async () => {
-          await api.patch(`/api/albums/${album.id}`, { cover_media_id: ids()[0] });
-          toast("Album cover updated");
-          grid.clearSelection();
-        }) }));
-      }
-      actions.push(button("Remove from album", { icon: "close", onclick: () => run(async () => {
-        const sel = ids();
-        await api.action(sel, "remove_from_album", { album_id: album.id });
-        grid.remove(sel);
-      }) }));
-    }
-    actions.push(button("Trash", { icon: "trash", onclick: () => run(async () => {
-      const sel = ids();
-      await api.action(sel, "trash");
-      grid.remove(sel);
-      toast(`Moved ${plural(sel.length, "item")} to trash`, { action: "Undo", onAction: () => restore(sel) });
-    }) }));
+    return actions;
   }
-  selectionActions.replaceChildren(...actions);
+
+  const allFav = items.every((i) => i.favorite);
+  actions.push(
+    action(allFav ? "Unfavorite" : "Favorite", { icon: "heart", key: "f" }, async () => {
+      await api.action(sel, allFav ? "unfavorite" : "favorite");
+      if (allFav && current.ctx === "favorites") grid.remove(sel);
+      else for (const it of items) grid.update({ ...it, favorite: !allFav });
+      toast(`${allFav ? "Removed from" : "Added to"} favorites: ${plural(sel.length, "item")}`);
+      grid.clearSelection();
+    }),
+    action("Add to album", { icon: "album", key: "a" }, async () => {
+      const album = await pickAlbum();
+      if (!album) return;
+      const r = await api.action(sel, "add_to_album", { album_id: album.id });
+      albumToast(album, { added: r.affected, count: sel.length });
+      // The library only lists items outside albums (unless the toggle is on).
+      if (current.ctx === "library" && !showAlbumItems) grid.remove(sel);
+      else grid.clearSelection();
+    }),
+    action("Tag", { icon: "tag" }, async () => {
+      const tag = await promptDialog({ title: "Add a tag", label: "Tag", confirm: "Add" });
+      if (!tag) return;
+      await api.action(sel, "add_tag", { tag });
+      toast(`Tagged ${plural(sel.length, "item")} “${tag}”`);
+      grid.clearSelection();
+    }),
+    action("Place", { icon: "pin", key: "p", title: "Set where these were taken" }, async () => {
+      const first = items[0] ?? {};
+      const shared = items.every((i) => i.country === first.country && i.city === first.city);
+      const answer = await editPlace({
+        title: sel.length === 1 ? "Where was this taken?" : `Where were these ${sel.length.toLocaleString()} taken?`,
+        current: shared ? first : {},
+        canReset: items.some((i) => i.place_source === "manual"),
+      });
+      if (!answer) return;
+      const r = answer.reset ? await api.action(sel, "reset_place") : await api.action(sel, "set_place", { place: answer.place });
+      invalidatePlaces();
+      toast(answer.reset ? `Back to the GPS place for ${plural(r.affected, "item")}` : `Place set for ${plural(r.affected, "item")}`);
+      render(); // filters and the place menu change
+    }),
+  );
+  if (current.ctx === "person" && current.person) {
+    const person = current.person;
+    if (sel.length === 1) {
+      actions.push(action("Use as photo", { icon: "image", title: `Show this on ${person.name}'s card` }, async () => {
+        await api.patch(`/api/people/${person.id}`, { cover_media_id: sel[0] });
+        invalidatePeople();
+        toast(`${person.name}'s photo updated`);
+        grid.clearSelection();
+      }));
+    }
+    actions.push(action(`Not ${person.name}`, { icon: "close", title: `${person.name} isn't in these` }, async () => {
+      await api.action(sel, "remove_person", { person_id: person.id });
+      grid.remove(sel);
+    }));
+  }
+  if (current.ctx === "album" && current.album) {
+    const album = current.album;
+    if (sel.length === 1) {
+      actions.push(action("Use as cover", { icon: "image" }, async () => {
+        await api.patch(`/api/albums/${album.id}`, { cover_media_id: sel[0] });
+        toast("Album cover updated");
+        grid.clearSelection();
+      }));
+    }
+    actions.push(action("Remove from album", { icon: "close" }, async () => {
+      await api.action(sel, "remove_from_album", { album_id: album.id });
+      grid.remove(sel);
+    }));
+  }
+  actions.push(action("Trash", { icon: "trash", key: "Delete" }, async () => {
+    await api.action(sel, "trash");
+    grid.remove(sel);
+    toast(`Moved ${plural(sel.length, "item")} to trash`, { action: "Undo", onAction: () => restore(sel) });
+  }));
+  return actions;
+}
+
+/** F, A, P, Del... on the selection, or on the focused thumbnail when nothing is selected. */
+function gridShortcut(e) {
+  const grid = current.grid;
+  if (!grid || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const sel = grid.selecting ? [...grid.selected] : grid.focused ? [grid.focused.id] : [];
+  if (!sel.length) return false;
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const found = gridActions(grid, sel).find((a) => a.key === key);
+  if (!found) return false;
+  e.preventDefault();
+  // Favoriting redraws the tile and trashing removes it: keep focus on it, or on its neighbor.
+  const id = grid.focused?.id;
+  const tiles = id ? [...grid.el.querySelectorAll(".tile")] : [];
+  const at = tiles.indexOf(grid.tileFor(id));
+  const neighbors = at < 0 ? [] : [...tiles.slice(at + 1), ...tiles.slice(0, at).reverse()];
+  found.run().then(() => {
+    if (!id || grid !== current.grid || document.activeElement?.closest?.(".tile")) return;
+    (grid.tileFor(id) ?? neighbors.find((t) => t.isConnected))?.focus({ preventScroll: true });
+  });
+  return true;
 }
 
 async function restore(ids) {
@@ -682,6 +710,7 @@ listen(document, "keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
   const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
   if (e.key === "Escape" && current.grid?.selecting) current.grid.clearSelection();
+  else if (!typing && gridShortcut(e)) { /* handled */ }
   else if (e.key === "/" && !typing) { e.preventDefault(); searchInput.focus(); }
   else if ((e.ctrlKey || e.metaKey) && e.key === "a" && !typing && current.grid) {
     e.preventDefault();

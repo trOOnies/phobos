@@ -35,6 +35,7 @@ export class MediaGrid {
       { rootMargin: "1600px 0px" },
     );
     this.el.addEventListener("click", (e) => this.#onClick(e));
+    this.el.addEventListener("keydown", (e) => this.#onKey(e));
   }
 
   /** (Re)load from the newest item, or from ``startCursor`` (timeline jumps). */
@@ -218,7 +219,74 @@ export class MediaGrid {
     }
   }
 
+  // ------------------------------------------------------------------ keyboard
+
+  /** The item whose tile has focus, if any. */
+  get focused() {
+    const tile = document.activeElement?.closest?.(".tile");
+    return tile && this.el.contains(tile) ? this.index.get(Number(tile.dataset.id)) : null;
+  }
+
+  /**
+   * On a thumbnail: arrows move between thumbnails, Home/End jump to the first/last one,
+   * Shift+arrows select along the way, X selects or unselects the focused one.
+   */
+  #onKey(e) {
+    const tile = e.target.closest(".tile");
+    if (!tile || e.ctrlKey || e.metaKey || e.altKey) return;
+    const id = Number(tile.dataset.id);
+    if (e.key === "x" || e.key === "X") {
+      e.preventDefault();
+      this.#setSelected(id, !this.selected.has(id));
+      this.anchor = this.items.findIndex((i) => i.id === id);
+      this.#selectionChanged();
+      return;
+    }
+    const tiles = [...this.el.querySelectorAll(".tile")];
+    const at = tiles.indexOf(tile);
+    let next;
+    switch (e.key) {
+      case "ArrowLeft": next = tiles[at - 1]; break;
+      case "ArrowRight": next = tiles[at + 1]; break;
+      case "ArrowUp": next = nearestInRow(tiles, at, -1); break;
+      case "ArrowDown": next = nearestInRow(tiles, at, 1); break;
+      case "Home": next = tiles[0]; break;
+      case "End": next = tiles.at(-1); break;
+      default: return;
+    }
+    e.preventDefault(); // the page would scroll otherwise
+    if (!next) return;
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: "nearest" });
+    if (e.shiftKey) {
+      const from = this.anchor ?? this.items.findIndex((i) => i.id === id);
+      const to = this.items.findIndex((i) => i.id === Number(next.dataset.id));
+      this.anchor = from;
+      for (let i = Math.min(from, to); i <= Math.max(from, to); i++) this.#setSelected(this.items[i].id, true);
+      this.#selectionChanged();
+    }
+  }
+
   destroy() {
     this.observer.disconnect();
   }
+}
+
+/**
+ * The tile in the row above (dir -1) or below (dir 1) that sits closest to tiles[at]
+ * horizontally. Rows can belong to different months.
+ */
+function nearestInRow(tiles, at, dir) {
+  const here = tiles[at].getBoundingClientRect();
+  let rowTop = null, best = null, bestDist = Infinity;
+  for (let i = at + dir; i >= 0 && i < tiles.length; i += dir) {
+    const r = tiles[i].getBoundingClientRect();
+    if (rowTop === null) {
+      if (Math.abs(r.top - here.top) < 1) continue; // still on the same row
+      rowTop = r.top;
+    } else if (Math.abs(r.top - rowTop) >= 1) break; // past that row
+    const dist = Math.abs(r.left - here.left);
+    if (dist < bestDist) { best = tiles[i]; bestDist = dist; }
+  }
+  return best;
 }

@@ -117,6 +117,7 @@ live in the database, so do back it up.
 | Where | Keys |
 |-------|------|
 | Library | `/` search · `Ctrl`+click or `Shift`+click to select · `Ctrl+A` select all · `Esc` clear |
+| Thumbnails | arrows / `Home` `End` move · `Enter` open · `X` select · `Shift`+arrows select while moving · `F` favorite · `A` add to album · `P` place · `Del` trash (on the selection, or the focused thumbnail) · in Trash: `R` restore, `Del` delete forever |
 | Viewer | `←` `→` previous / next · `F` favorite · `I` details · `T` tag a person or pet · `A` add to album · `E` crop · `Del` trash · `Esc` close |
 
 ## Settings
