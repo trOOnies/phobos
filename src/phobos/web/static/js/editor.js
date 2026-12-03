@@ -1,17 +1,28 @@
 // Photo editor (crop), shown over the viewer. The crop box is kept as fractions of
 // the upright picture, which is what the server's /edit endpoint takes.
 //
-// Drag the box to move it, drag a corner or edge to resize. With the box focused,
-// arrow keys move it and Shift+arrow keys resize it. Esc cancels.
+// Drag the box to move it, drag a corner or edge to resize. Pick an aspect ratio to lock the
+// box's shape (like other photo editors: one entry per shape, plus a portrait/landscape
+// switch, X). In Free, hold Shift while dragging to keep the current shape. With the box
+// focused, arrow keys move it and Shift+arrow keys resize it. Esc cancels.
 
 import { api } from "./api.js";
-import { button, h, toast, toastError } from "./ui.js";
+import { button, h, icon, toast, toastError } from "./ui.js";
 
 const MIN = 0.02; // smallest box side, as a fraction of the picture
 const STEP = 0.01; // keyboard nudge
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
-const ASPECTS = [["free", "Free", null], ["square", "Square", 1], ["4:3", "4:3", 4 / 3], ["3:4", "3:4", 3 / 4],
-  ["16:9", "16:9", 16 / 9], ["9:16", "9:16", 9 / 16]];
+// Ratios are written landscape (long side first); the orientation switch turns them.
+const ASPECTS = [
+  { id: "free", label: "Free" },
+  { id: "original", label: "Original" },
+  { id: "square", label: "Square", w: 1, h: 1 },
+  { id: "16:9", w: 16, h: 9, hint: "widescreen" },
+  { id: "3:2", w: 3, h: 2, hint: "4×6 in" },
+  { id: "4:3", w: 4, h: 3 },
+  { id: "5:4", w: 5, h: 4, hint: "8×10 in" },
+  { id: "7:5", w: 7, h: 5, hint: "5×7 in" },
+];
 const FULL = { l: 0, t: 0, r: 1, b: 1 };
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -40,7 +51,8 @@ export class CropEditor {
   edit(item) {
     this.item = item;
     this.rect = { ...FULL };
-    this.aspect = null; // width / height in pixels, or null for free
+    this.aspectId = "free";
+    this.portrait = false; // orientation of a fixed ratio
     return new Promise((resolve) => {
       this.resolve = resolve;
       this.#build();
@@ -73,12 +85,16 @@ export class CropEditor {
     this.wrap = h("div.crop-wrap", {}, this.img, h("div.crop-shade", {}, this.hole), this.box);
     this.readout = h("span.crop-size", { "aria-live": "polite" });
 
-    this.aspectBtns = ASPECTS.map(([id, label, ratio]) => h("button.btn.small", {
-      type: "button", text: label, "aria-pressed": String(id === "free"),
-      onclick: (e) => this.#setAspect(ratio, e.currentTarget),
-    }));
+    this.aspectSelect = h("select.aspect-select", {
+      "aria-label": "Aspect ratio", title: "Aspect ratio",
+      onchange: () => this.#setAspect(this.aspectSelect.value),
+    }, ASPECTS.map((a) => h("option", { value: a.id })));
+    this.orientBtns = ["portrait", "landscape"].map((o) => h("button.icon-btn.orient", {
+      type: "button", dataset: { o }, "aria-label": o[0].toUpperCase() + o.slice(1), title: `${o[0].toUpperCase()}${o.slice(1)} (X switches)`,
+      onclick: () => { if (this.portrait !== (o === "portrait")) this.#flip(); },
+    }, icon(o)));
     const trim = button("Trim black borders", { cls: "btn small", icon: "crop", onclick: () => this.#trim() });
-    const reset = button("Reset", { cls: "btn small", icon: "restore", onclick: () => { this.rect = { ...FULL }; this.#setAspect(null, this.aspectBtns[0]); } });
+    const reset = button("Reset", { cls: "btn small", icon: "restore", onclick: () => { this.rect = { ...FULL }; this.#setAspect("free"); } });
     // A screenshot of several monitors: one button per screen, once the analysis is in.
     const screens = h("div.editor-tools", { role: "group", "aria-label": "Screens", hidden: true });
 
@@ -91,7 +107,8 @@ export class CropEditor {
     this.root = h("div.editor", { role: "region", "aria-label": "Crop photo" },
       h("div.editor-bar", {},
         h("strong", { text: "Crop" }),
-        h("div.editor-tools", { role: "group", "aria-label": "Shape" }, this.aspectBtns),
+        h("div.editor-tools.aspect", { role: "group", "aria-label": "Shape" }, this.aspectSelect,
+          h("div.orient-group", { role: "group", "aria-label": "Orientation" }, this.orientBtns)),
         h("div.editor-tools", {}, trim, reset),
         screens),
       h("div.editor-stage", {}, this.wrap),
@@ -100,6 +117,13 @@ export class CropEditor {
 
     this.box.addEventListener("pointerdown", (e) => this.#onPointerDown(e));
     this.box.addEventListener("keydown", (e) => this.#onKey(e));
+    this.root.addEventListener("keydown", (e) => {
+      if ((e.key === "x" || e.key === "X") && !e.ctrlKey && !e.metaKey && !e.altKey && e.target.tagName !== "SELECT") {
+        e.preventDefault();
+        this.#flip();
+      }
+    });
+    this.#renderAspect();
     this.img.addEventListener("load", () => this.#draw(), { once: true });
     if (this.img.complete) this.#draw();
     this.box.focus({ preventScroll: true });
@@ -115,7 +139,7 @@ export class CropEditor {
       title: `Keep just the ${name} screen`,
       onclick: () => {
         const s = a.screens[i];
-        this.#setAspect(null, this.aspectBtns[0]);
+        this.#setAspect("free");
         this.rect = { l: s.left, t: s.top, r: s.right, b: s.bottom };
         this.#draw();
       },
@@ -136,21 +160,83 @@ export class CropEditor {
     Object.assign(this.hole.style, pos);
     const w = Math.round((r - l) * (this.item.width || this.img.naturalWidth));
     const hh = Math.round((b - t) * (this.item.height || this.img.naturalHeight));
-    this.readout.textContent = `${w.toLocaleString()} × ${hh.toLocaleString()} px`;
+    const shape = this.aspectId === "free" ? "" : `${this.#aspectName()} · `;
+    this.readout.textContent = `${shape}${w.toLocaleString()} × ${hh.toLocaleString()} px`;
   }
 
   // ---------------------------------------------------------------- shape
 
-  #setAspect(ratio, btn) {
-    for (const b of this.aspectBtns) b.setAttribute("aria-pressed", String(b === btn));
-    this.aspect = ratio;
-    if (ratio) {
-      // Largest box of that shape, centred on the picture.
-      const fr = this.#fracRatio(ratio);
-      let w = 1, hh = w / fr;
-      if (hh > 1) { hh = 1; w = fr; }
-      this.rect = { l: (1 - w) / 2, t: (1 - hh) / 2, r: (1 + w) / 2, b: (1 + hh) / 2 };
+  /** The picture's size in pixels (of the preview, which has the original's shape). */
+  #dims() {
+    return { W: this.img.naturalWidth || this.item.width || 1, H: this.img.naturalHeight || this.item.height || 1 };
+  }
+
+  /** The locked shape as width / height in pixels, or null in Free. */
+  get aspect() {
+    const a = ASPECTS.find((x) => x.id === this.aspectId);
+    let long = a.w / a.h;
+    if (a.id === "original") { const { W, H } = this.#dims(); long = Math.max(W, H) / Math.min(W, H); }
+    if (!long) return null;
+    return this.portrait ? 1 / long : long;
+  }
+
+  /** "3:2" or "2:3", as the box is turned. */
+  #aspectName(a = ASPECTS.find((x) => x.id === this.aspectId)) {
+    if (a.id === "original") {
+      const { W, H } = this.#dims();
+      return this.portrait === H > W ? a.label : `${a.label}, turned`;
     }
+    if (!a.w || a.w === a.h) return a.label;
+    return this.portrait ? `${a.h}:${a.w}` : `${a.w}:${a.h}`;
+  }
+
+  /** Option labels follow the orientation; the switch only makes sense for non-square ratios. */
+  #renderAspect() {
+    for (const [i, a] of ASPECTS.entries()) {
+      const opt = this.aspectSelect.options[i];
+      opt.textContent = a.hint ? `${this.#aspectName(a)} (${a.hint})` : this.#aspectName(a);
+    }
+    this.aspectSelect.value = this.aspectId;
+    this.turnable = this.aspectId !== "free" && this.aspectId !== "square";
+    for (const b of this.orientBtns) {
+      b.disabled = !this.turnable;
+      b.setAttribute("aria-pressed", String(this.turnable && (b.dataset.o === "portrait") === this.portrait));
+    }
+  }
+
+  /**
+   * Lock the box to a ratio: the largest box of that shape inside the current one, centred
+   * on it (so a framing you already made is kept). The orientation follows the current box.
+   */
+  #setAspect(id) {
+    this.aspectId = id;
+    const { W, H } = this.#dims();
+    const cw = (this.rect.r - this.rect.l) * W, ch = (this.rect.b - this.rect.t) * H;
+    if (id === "original") this.portrait = H > W;
+    else if (id !== "free" && id !== "square") {
+      // A square box (or nearly) has no orientation: use the picture's.
+      this.portrait = Math.abs(cw - ch) <= 0.01 * Math.max(cw, ch) ? H > W : ch > cw;
+    }
+    const ratio = this.aspect;
+    if (ratio) {
+      const w = Math.min(cw, ch * ratio), hh = w / ratio;
+      this.rect = placed(this.rect, w / W, hh / H);
+    }
+    this.#renderAspect();
+    this.#draw();
+  }
+
+  /** Portrait <-> landscape: the same box turned on its centre, shrunk if it no longer fits. */
+  #flip() {
+    if (!this.turnable) return;
+    this.portrait = !this.portrait;
+    const { W, H } = this.#dims();
+    let w = (this.rect.b - this.rect.t) * H, hh = (this.rect.r - this.rect.l) * W; // swapped
+    const ratio = this.aspect;
+    hh = w / ratio; // exact ratio, whatever rounding the old box had
+    const s = Math.min(1, W / w, H / hh);
+    this.rect = placed(this.rect, (w * s) / W, (hh * s) / H);
+    this.#renderAspect();
     this.#draw();
   }
 
@@ -159,7 +245,7 @@ export class CropEditor {
       const a = await api.get(`/api/media/${this.item.id}/analysis`);
       if (!this.open) return;
       if (!a.crop) { toast("No black border found around this photo."); return; }
-      this.#setAspect(null, this.aspectBtns[0]);
+      this.#setAspect("free");
       this.rect = { l: a.crop.left, t: a.crop.top, r: a.crop.right, b: a.crop.bottom };
       this.#draw();
     } catch (err) { toastError(err); }
@@ -173,12 +259,15 @@ export class CropEditor {
     const dir = e.target.closest(".crop-handle")?.dataset.dir ?? "move";
     const bounds = this.wrap.getBoundingClientRect();
     const start = { ...this.rect };
+    const startRatio = (start.r - start.l) / (start.b - start.t); // fraction units
     const x0 = e.clientX, y0 = e.clientY;
     this.box.setPointerCapture(e.pointerId);
     this.box.focus({ preventScroll: true });
     const move = (ev) => {
       const dx = (ev.clientX - x0) / bounds.width, dy = (ev.clientY - y0) / bounds.height;
-      this.rect = dir === "move" ? moved(start, dx, dy) : resized(start, dir, dx, dy, this.aspect && this.#fracRatio(this.aspect));
+      // A locked ratio always holds; in Free, Shift holds the shape the box had.
+      const ratio = this.aspect ? this.#fracRatio(this.aspect) : ev.shiftKey ? startRatio : null;
+      this.rect = dir === "move" ? moved(start, dx, dy) : resized(start, dir, dx, dy, ratio);
       this.#draw();
     };
     const up = () => {
@@ -196,7 +285,10 @@ export class CropEditor {
     if (!d) return;
     e.preventDefault();
     e.stopPropagation();
-    this.rect = e.shiftKey ? resized(this.rect, "se", d[0], d[1], this.aspect && this.#fracRatio(this.aspect)) : moved(this.rect, d[0], d[1]);
+    const ratio = this.aspect && this.#fracRatio(this.aspect);
+    // With a locked shape, one arrow resizes both sides together.
+    const [dx, dy] = ratio ? (d[0] ? [d[0], d[0] / ratio] : [d[1] * ratio, d[1]]) : d;
+    this.rect = e.shiftKey ? resized(this.rect, "se", dx, dy, ratio) : moved(this.rect, d[0], d[1]);
     this.#draw();
   }
 
@@ -248,5 +340,12 @@ function resized(rect, dir, dx, dy, ratio) {
   hh = w / ratio;
   const l = dir.includes("w") ? ax - w : dir.includes("e") ? ax : ax - w / 2;
   const t = dir.includes("n") ? ay - hh : dir.includes("s") ? ay : ay - hh / 2;
+  return { l, t, r: l + w, b: t + hh };
+}
+
+/** A box of ``w`` × ``hh`` (fractions) centred where ``rect`` is, kept inside the picture. */
+function placed(rect, w, hh) {
+  const l = clamp((rect.l + rect.r) / 2 - w / 2, 0, 1 - w);
+  const t = clamp((rect.t + rect.b) / 2 - hh / 2, 0, 1 - hh);
   return { l, t, r: l + w, b: t + hh };
 }
