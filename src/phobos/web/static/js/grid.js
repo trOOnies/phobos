@@ -1,7 +1,14 @@
-// Month-grouped, infinitely scrolling thumbnail grid with multi-select.
+// Month-grouped thumbnail grid with multi-select.
+//
+// The whole timeline is laid out up front: one section per month, its thumbnails area sized
+// for the month's count (placeholders). A month's items are fetched only when its section
+// comes near the screen, so jumping to a date is just scrolling, and the scrollbar spans
+// everything.
 
 import { api } from "./api.js";
 import { formatDuration, formatMonth, h, icon, plural, toastError } from "./ui.js";
+
+const PAGE = 500; // most items per request; neighboring small months share one
 
 export class MediaGrid {
   /**
@@ -16,81 +23,220 @@ export class MediaGrid {
     this.onOpen = onOpen;
     this.onSelectionChange = onSelectionChange;
     this.emptyNode = empty;
-    this.items = [];
+    this.items = []; // loaded items, newest first (months that aren't loaded yet are gaps)
     this.index = new Map(); // id -> item
     this.selected = new Set();
-    this.anchor = null; // last clicked index, for shift-range selection
-    this.cursor = null;
-    this.done = false;
-    this.loading = null;
-    this.months = new Map(); // "YYYY-MM" -> {section, tiles, countEl}
-    this.counts = new Map(); // month counts from /api/timeline
+    this.anchor = null; // id of the last clicked item, for shift-range selection
+    this.timeline = []; // [{month, count}], newest first
+    this.months = new Map(); // "YYYY-MM" -> {section, tiles, countEl, count, pos, state, promise}
+    this.queue = new Set(); // months that came near the screen, fetched together
+    this.flushing = null;
+    this.headHeight = 0;
+    this.tileSize = undefined; // thumbnail size at the last layout()
+    this.relayout = null;
 
     this.el = h("div.grid-root");
-    this.sentinel = h("div.sentinel");
-    this.status = h("div.loading", { text: "Loading…" });
-    this.el.append(this.sentinel, this.status);
-    this.observer = new IntersectionObserver(
-      (entries) => entries.some((e) => e.isIntersecting) && this.loadMore(),
-      { rootMargin: "1600px 0px" },
-    );
+    this.observer = new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) this.#want(e.target.dataset.month);
+    }, { rootMargin: "1600px 0px" });
+    this.resizer = new ResizeObserver(() => this.layout());
+    this.resizer.observe(this.el);
     this.el.addEventListener("click", (e) => this.#onClick(e));
     this.el.addEventListener("keydown", (e) => this.#onKey(e));
   }
 
-  /** (Re)load from the newest item, or from ``startCursor`` (timeline jumps). */
-  async reset(startCursor = null) {
+  /** Lay out every month of the timeline (empty), then load what's on screen. Returns the timeline. */
+  async reset() {
+    this.observer.disconnect();
     this.items = [];
     this.index.clear();
     this.months.clear();
-    this.cursor = startCursor;
-    this.done = false;
+    this.queue.clear();
     this.clearSelection();
-    for (const node of [...this.el.children]) if (node !== this.sentinel && node !== this.status) node.remove();
-    this.observer.observe(this.sentinel);
-    await this.loadMore();
+    this.el.replaceChildren();
+    this.timeline = await api.timeline(this.filter);
+    if (!this.timeline.length) {
+      if (this.emptyNode) this.el.append(this.emptyNode);
+      return this.timeline;
+    }
+    this.timeline.forEach(({ month, count }, pos) => {
+      const countEl = h("span.count", { text: plural(count, "item") });
+      const selectBtn = h("button.btn.select-month", { type: "button", text: "Select", dataset: { month } });
+      const tiles = h("div.tiles.pending");
+      const section = h("section.month", { dataset: { month } },
+        h("div.month-head", {}, h("h2", { text: formatMonth(month) }), countEl, selectBtn), tiles);
+      this.months.set(month, { section, tiles, countEl, count, pos, state: null, promise: null });
+      this.el.append(section);
+    });
+    this.layout();
+    for (const m of this.months.values()) this.observer.observe(m.section);
+    return this.timeline;
   }
 
-  setCounts(timeline) {
-    this.counts = new Map(timeline.map((t) => [t.month, t.count]));
-    for (const [month, m] of this.months) m.countEl.textContent = plural(this.counts.get(month) ?? 0, "item");
-  }
-
-  loadMore() {
-    if (this.done) return Promise.resolve();
-    this.loading ??= (async () => {
-      try {
-        const page = await api.media(this.filter, this.cursor);
-        this.cursor = page.next_cursor;
-        this.done = !page.next_cursor;
-        this.#append(page.items);
-      } catch (err) {
-        toastError(err);
-        this.done = true;
-      } finally {
-        this.loading = null;
-        this.status.hidden = this.done;
-        if (this.done) this.observer.disconnect();
-        if (this.done && !this.items.length && this.emptyNode) this.el.prepend(this.emptyNode);
+  /**
+   * Size the placeholders of months not loaded yet as if their thumbnails were there, so
+   * the page doesn't jump when they load. Call again when the width or tile size changes.
+   */
+  layout() {
+    const width = this.el.clientWidth;
+    if (!width || !this.months.size) return;
+    const css = getComputedStyle(this.el);
+    const tile = parseFloat(css.getPropertyValue("--tile")) || 180;
+    const gap = parseFloat(css.getPropertyValue("--gap")) || 0;
+    const cols = Math.max(1, Math.floor((width + gap) / (tile + gap)));
+    const size = (width - gap * (cols - 1)) / cols;
+    const resized = this.tileSize !== undefined && size !== this.tileSize;
+    this.tileSize = size;
+    if (!this.headHeight) {
+      const head = this.el.querySelector(".month-head");
+      const hs = head && getComputedStyle(head);
+      const measured = head ? head.getBoundingClientRect().height + parseFloat(hs.marginTop) + parseFloat(hs.marginBottom) : 0;
+      if (measured) this.headHeight = measured;
+    }
+    for (const m of this.months.values()) {
+      const n = m.state === "loaded" ? m.tiles.childElementCount : m.count;
+      const rows = Math.ceil(n / cols);
+      const height = rows * size + Math.max(0, rows - 1) * gap;
+      if (m.state !== "loaded") {
+        m.tiles.style.height = `${height}px`;
+        m.tiles.style.backgroundSize = `${size}px ${size}px`;
+        const blank = rows * cols - n; // empty places on the last row
+        m.tiles.style.setProperty("--blank-w", `${blank * (size + gap)}px`);
+        m.tiles.style.setProperty("--blank-h", `${size}px`);
       }
-      // Keep filling if the sentinel is still on screen (tall windows, small tiles).
-      if (!this.done && this.sentinel.getBoundingClientRect().top < innerHeight + 1600) await this.loadMore();
-    })();
-    return this.loading;
+      // Sections off screen aren't rendered (content-visibility): this is their size meanwhile.
+      m.section.style.containIntrinsicSize = `${height + (this.headHeight || 40)}px`;
+    }
+    // Off-screen months that were shown before keep the size they had then (Chrome remembers it
+    // for content-visibility: auto). Lay them out once at the new size so the page doesn't jump.
+    if (resized && !this.relayout) {
+      const shown = [...this.months.values()].filter((m) => m.state === "loaded").map((m) => m.section);
+      for (const s of shown) s.style.contentVisibility = "visible";
+      this.relayout = requestAnimationFrame(() => requestAnimationFrame(() => {
+        this.relayout = null;
+        for (const s of shown) s.style.contentVisibility = "";
+      }));
+    }
   }
 
-  #section(month) {
-    let m = this.months.get(month);
-    if (m) return m;
-    const countEl = h("span.count", { text: this.counts.has(month) ? plural(this.counts.get(month), "item") : "" });
-    const selectBtn = h("button.btn.select-month", { type: "button", text: "Select", dataset: { month } });
-    const tiles = h("div.tiles");
-    const section = h("section.month", { dataset: { month } },
-      h("div.month-head", {}, h("h2", { text: formatMonth(month) }), countEl, selectBtn), tiles);
-    this.el.insertBefore(section, this.sentinel);
-    m = { section, tiles, countEl };
-    this.months.set(month, m);
-    return m;
+  /** Scroll to a month (the date rail). Its items load as it comes into view. */
+  scrollToMonth(month) {
+    this.months.get(month)?.section.scrollIntoView({ block: "start" });
+  }
+
+  // ------------------------------------------------------------------ loading
+
+  #want(month) {
+    const m = this.months.get(month);
+    if (!m || m.state) return;
+    m.state = "queued";
+    this.queue.add(month);
+    // Wait a tick so every month that appeared at once is fetched in as few requests as possible.
+    this.flushing ??= Promise.resolve().then(() => this.#flush());
+  }
+
+  #flush() {
+    this.flushing = null;
+    const runs = [];
+    let run = null;
+    for (const { month } of this.timeline) {
+      const m = this.months.get(month);
+      if (!this.queue.has(month) || !m) { run = null; continue; }
+      if (!run || run.count + m.count > PAGE) runs.push(run = { months: [], count: 0 });
+      run.months.push(month);
+      run.count += m.count;
+    }
+    this.queue.clear();
+    return Promise.all(runs.map((r) => this.#load(r.months)));
+  }
+
+  /** Fetch consecutive months (newest first) in one go. */
+  #load(months) {
+    const ms = months.map((mo) => this.months.get(mo));
+    const promise = (async () => {
+      const filter = { ...this.filter, from: `${months.at(-1)}-01`, to: monthAfter(months[0]) };
+      let cursor = null;
+      try {
+        do {
+          const page = await api.media(filter, cursor, PAGE);
+          if (this.months.get(months[0]) !== ms[0]) return; // the grid was reset meanwhile
+          cursor = page.next_cursor;
+          this.#insert(page.items, months.at(-1));
+        } while (cursor);
+        for (const m of ms) {
+          m.state = "loaded";
+          m.tiles.classList.remove("pending");
+          m.tiles.removeAttribute("style");
+          this.observer.unobserve(m.section);
+        }
+      } catch (err) {
+        for (const m of ms) { m.state = "failed"; m.promise = null; }
+        toastError(err);
+      }
+    })();
+    for (const m of ms) { m.state = "loading"; m.promise = promise; }
+    return promise;
+  }
+
+  /** Load ``month`` now if it isn't (the viewer walking past what's loaded). */
+  #ensure(month) {
+    const m = this.months.get(month);
+    if (!m || m.state === "loaded") return Promise.resolve();
+    if (m.promise) return m.promise;
+    this.queue.delete(month);
+    return this.#load([month]);
+  }
+
+  /** Put a page in place: ``items`` are newest first and all in or after ``oldestMonth``. */
+  #insert(items, oldestMonth) {
+    const fresh = items.filter((it) => !this.index.has(it.id) && this.months.has(monthOf(it)));
+    if (!fresh.length) return;
+    let at = this.items.findIndex((it) => monthOf(it) < oldestMonth);
+    if (at < 0) at = this.items.length;
+    this.items.splice(at, 0, ...fresh);
+    for (const item of fresh) {
+      this.index.set(item.id, item);
+      this.months.get(monthOf(item)).tiles.append(this.#tile(item));
+    }
+  }
+
+  /** The month after the oldest loaded item (the viewer reaching the end of what's loaded). */
+  loadMore() {
+    const next = this.#neighbor(this.items.at(-1), 1);
+    return next ? this.#ensure(next) : Promise.resolve();
+  }
+
+  /** Nothing older left to load. */
+  get done() {
+    return !this.#neighbor(this.items.at(-1), 1);
+  }
+
+  /** Something newer than the first loaded item is still to load. */
+  get hasNewer() {
+    return !!this.#neighbor(this.items[0], -1);
+  }
+
+  /** Before stepping from ``id`` by ``delta`` (the viewer): load the next month if that crosses into it. */
+  loadAround(id, delta) {
+    const item = this.index.get(id);
+    const at = this.items.indexOf(item);
+    const step = this.items[at + delta];
+    if (step && monthOf(step) === monthOf(item)) return Promise.resolve(); // still inside its month
+    const next = this.#neighbor(item, delta);
+    return next ? this.#ensure(next) : Promise.resolve();
+  }
+
+  /** The closest month in direction ``delta`` from ``item``'s that isn't loaded, if it's next to it. */
+  #neighbor(item, delta) {
+    if (!item) return delta > 0 ? this.timeline.find((t) => this.months.get(t.month)?.state !== "loaded")?.month : null;
+    const m = this.months.get(monthOf(item));
+    if (!m) return null;
+    for (let pos = m.pos + delta; pos >= 0 && pos < this.timeline.length; pos += delta) {
+      const other = this.months.get(this.timeline[pos].month);
+      if (!other) continue; // emptied (everything in it was trashed)
+      return other.state === "loaded" ? null : this.timeline[pos].month;
+    }
+    return null;
   }
 
   #tile(item) {
@@ -100,15 +246,6 @@ export class MediaGrid {
       h("span.check", {}, icon("check")),
       item.favorite ? h("span.fav", {}, icon("heart")) : null,
       item.kind === "video" ? h("span.badge", {}, icon("play"), formatDuration(item.duration)) : null);
-  }
-
-  #append(items) {
-    for (const item of items) {
-      if (this.index.has(item.id)) continue;
-      this.index.set(item.id, item);
-      this.items.push(item);
-      this.#section(item.taken_at.slice(0, 7)).tiles.append(this.#tile(item));
-    }
   }
 
   tileFor(id) {
@@ -137,12 +274,17 @@ export class MediaGrid {
       const tile = this.tileFor(id);
       const section = tile?.closest(".month");
       tile?.remove();
-      if (section && !section.querySelector(".tile")) {
+      const m = section && this.months.get(section.dataset.month);
+      if (!m) continue;
+      m.count = Math.max(0, m.count - 1);
+      m.countEl.textContent = plural(m.count, "item");
+      if (!m.tiles.childElementCount) {
+        this.observer.unobserve(section);
         this.months.delete(section.dataset.month);
         section.remove();
       }
     }
-    if (!this.items.length && this.done && this.emptyNode) this.el.prepend(this.emptyNode);
+    if (!this.months.size && this.emptyNode) this.el.prepend(this.emptyNode);
     this.#selectionChanged();
   }
 
@@ -203,20 +345,25 @@ export class MediaGrid {
     const tile = e.target.closest(".tile");
     if (!tile) return;
     const id = Number(tile.dataset.id);
-    const idx = this.items.findIndex((i) => i.id === id);
     const toggle = this.selecting || e.ctrlKey || e.metaKey || e.target.closest(".check");
-    if (e.shiftKey && this.anchor !== null) {
-      const [a, b] = [Math.min(this.anchor, idx), Math.max(this.anchor, idx)];
-      for (let i = a; i <= b; i++) this.#setSelected(this.items[i].id, true);
-      this.#selectionChanged();
+    if (e.shiftKey && this.index.has(this.anchor)) {
+      this.#selectRange(this.anchor, id);
     } else if (toggle) {
       this.#setSelected(id, !this.selected.has(id));
-      this.anchor = idx;
+      this.anchor = id;
       this.#selectionChanged();
     } else {
-      this.anchor = idx;
-      this.onOpen?.(this, idx);
+      this.anchor = id;
+      this.onOpen?.(this, this.items.findIndex((i) => i.id === id));
     }
+  }
+
+  /** Select every loaded item between two (both included). */
+  #selectRange(fromId, toId) {
+    const a = this.items.findIndex((i) => i.id === fromId);
+    const b = this.items.findIndex((i) => i.id === toId);
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) this.#setSelected(this.items[i].id, true);
+    this.#selectionChanged();
   }
 
   // ------------------------------------------------------------------ keyboard
@@ -238,7 +385,7 @@ export class MediaGrid {
     if (e.key === "x" || e.key === "X") {
       e.preventDefault();
       this.#setSelected(id, !this.selected.has(id));
-      this.anchor = this.items.findIndex((i) => i.id === id);
+      this.anchor = id;
       this.#selectionChanged();
       return;
     }
@@ -259,16 +406,14 @@ export class MediaGrid {
     next.focus({ preventScroll: true });
     next.scrollIntoView({ block: "nearest" });
     if (e.shiftKey) {
-      const from = this.anchor ?? this.items.findIndex((i) => i.id === id);
-      const to = this.items.findIndex((i) => i.id === Number(next.dataset.id));
-      this.anchor = from;
-      for (let i = Math.min(from, to); i <= Math.max(from, to); i++) this.#setSelected(this.items[i].id, true);
-      this.#selectionChanged();
+      if (!this.index.has(this.anchor)) this.anchor = id;
+      this.#selectRange(this.anchor, Number(next.dataset.id));
     }
   }
 
   destroy() {
     this.observer.disconnect();
+    this.resizer.disconnect();
   }
 }
 
@@ -289,4 +434,14 @@ function nearestInRow(tiles, at, dir) {
     if (dist < bestDist) { best = tiles[i]; bestDist = dist; }
   }
   return best;
+}
+
+const monthOf = (item) => item.taken_at.slice(0, 7);
+
+/** "2024-12" -> "2025-01-01" (the exclusive end of the month). */
+function monthAfter(month) {
+  let [y, m] = month.split("-").map(Number);
+  m += 1;
+  if (m > 12) { m = 1; y += 1; }
+  return `${y}-${String(m).padStart(2, "0")}-01`;
 }

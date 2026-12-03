@@ -24,6 +24,7 @@ export class Viewer {
     this.onRemove = onRemove; // (ids, grid) => void, after trash/restore
     this.grid = null;
     this.idx = 0;
+    this.id = null; // id of items[idx]: loads can insert items before it while open
     this.detail = null; // full record of the current item (tags, albums)
     this.btn = Object.fromEntries([...this.dialog.querySelectorAll("[data-v]")].map((b) => [b.dataset.v, b]));
     // Name suggestions for the people & pets field.
@@ -47,7 +48,13 @@ export class Viewer {
   }
 
   get item() {
-    return this.grid?.items[this.idx];
+    const items = this.grid?.items;
+    if (!items) return undefined;
+    if (this.id !== null && items[this.idx]?.id !== this.id) {
+      const at = items.findIndex((i) => i.id === this.id);
+      if (at >= 0) this.idx = at;
+    }
+    return items[this.idx];
   }
 
   open(grid, idx) {
@@ -138,6 +145,11 @@ export class Viewer {
   }
 
   async #go(delta) {
+    const item = this.item;
+    if (!item) return;
+    // The grid loads months as they scroll into view: load the next one if it isn't yet.
+    await this.grid.loadAround?.(item.id, delta);
+    if (this.item?.id !== item.id) return; // moved on meanwhile
     const next = this.idx + delta;
     if (next < 0) return;
     if (next >= this.grid.items.length) {
@@ -213,6 +225,7 @@ export class Viewer {
   }
 
   #render() {
+    this.id = this.grid.items[this.idx]?.id ?? null;
     const item = this.item;
     if (!item) return;
     this.detail = null;
@@ -255,7 +268,7 @@ export class Viewer {
     this.btn.album.hidden = !!item.deleted_at;
     this.btn.face.hidden = !canTagFaces(item);
     this.btn.edit.hidden = !editable(item);
-    this.btn.prev.disabled = this.idx === 0;
+    this.btn.prev.disabled = this.idx === 0 && !this.grid.hasNewer;
     this.btn.next.disabled = this.grid.done && this.idx >= this.grid.items.length - 1;
   }
 

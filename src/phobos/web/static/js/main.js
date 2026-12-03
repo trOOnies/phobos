@@ -154,7 +154,6 @@ async function libraryView({ title, filter, ctx, empty, head = [], afterTitle = 
   const emptyBox = h("div", {}, empty);
   const grid = makeGrid(filter, emptyBox, ctx);
   const meta = h("span.meta");
-  const banner = h("div.notice", { hidden: true });
   const rail = h("nav.rail", { "aria-label": "Jump to date" });
   const clear = filter.q || filter.tag ? button("Clear search", { onclick: () => navigateWithParams({ q: "", tag: "" }) }) : null;
   const toggle = albumToggle ? albumItemsToggle() : null;
@@ -163,13 +162,13 @@ async function libraryView({ title, filter, ctx, empty, head = [], afterTitle = 
       h("div.page-head", {}, ...head, h("h1", { text: title }), afterTitle, meta,
         h("div.actions", {}, kindFilter ? kindSwitch(filter.kind) : null,
           places ? placeFilter(filter, (p) => navigateWithParams(p)) : null, toggle, clear)),
-      extra, banner, grid.el),
+      extra, grid.el),
     rail);
   view.replaceChildren(page);
 
   const hiding = albumToggle && !showAlbumItems;
-  const [timeline, , inAlbums] = await Promise.all([
-    api.timeline(filter), grid.reset(),
+  const [timeline, inAlbums] = await Promise.all([
+    grid.reset(),
     hiding ? api.timeline({ ...filter, in_album: true }) : null,
   ]);
   const total = timeline.reduce((s, t) => s + t.count, 0);
@@ -180,14 +179,7 @@ async function libraryView({ title, filter, ctx, empty, head = [], afterTitle = 
   if (!total && hidden) {
     emptyBox.replaceChildren(emptyState("album", `Everything here is in an album. Turn on “Show items in albums” to see ${hidden === 1 ? "it" : "them"} here too.`));
   }
-  grid.setCounts(timeline);
-  buildRail(rail, timeline, async (month) => {
-    banner.replaceChildren(h("span", { text: `Showing ${formatMonth(month)} and earlier.` }),
-      button("Back to newest", { onclick: async () => { banner.hidden = true; await grid.reset(); scrollTo({ top: 0 }); } }));
-    banner.hidden = false;
-    await grid.reset(cursorBefore(month));
-    scrollTo({ top: 0 });
-  });
+  buildRail(rail, timeline, (month) => grid.scrollToMonth(month));
   return grid;
 }
 
@@ -215,14 +207,6 @@ function albumItemsToggle() {
   });
   return h("label.switch", { title: "Photos and videos that are in an album are hidden here unless this is on" },
     input, h("span", { text: "Show items in albums" }));
-}
-
-/** Cursor that starts listing at the end of ``month`` (YYYY-MM). */
-function cursorBefore(month) {
-  let [y, m] = month.split("-").map(Number);
-  m += 1;
-  if (m > 12) { m = 1; y += 1; }
-  return `${y}-${String(m).padStart(2, "0")}-01T00:00:00|0`;
 }
 
 function buildRail(rail, timeline, onJump) {
@@ -696,6 +680,7 @@ try { zoom.value = localStorage.getItem(ZOOM_KEY) ?? zoom.value; } catch { /* st
 applyZoom(zoom.value);
 listen(zoom, "input", () => {
   applyZoom(zoom.value);
+  current.grid?.layout();
   try { localStorage.setItem(ZOOM_KEY, zoom.value); } catch { /* ignore */ }
 });
 

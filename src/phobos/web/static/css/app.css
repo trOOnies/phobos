@@ -141,7 +141,8 @@ main { outline: none; }
 
 /* ------------------------------------------------------------------ grid */
 
-.month { content-visibility: auto; contain-intrinsic-size: auto 600px; margin-bottom: 22px; }
+.month { content-visibility: auto; contain-intrinsic-size: auto 600px; margin-bottom: 22px;
+  scroll-margin-top: calc(var(--topbar-h) + 8px); }
 .month-head { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
 .month-head h2 { font-size: 1rem; }
 .month-head .count { color: var(--muted); font-size: .9rem; }
@@ -175,8 +176,13 @@ main { outline: none; }
 .tile[aria-pressed="true"] .check svg { opacity: 1; stroke: var(--accent-text); }
 .tile:focus-visible { outline-offset: -3px; z-index: 1; }
 
-.sentinel { height: 1px; }
 .loading { color: var(--muted); padding: 20px; text-align: center; }
+/* A month not loaded yet: its size and empty squares come from MediaGrid.layout(). */
+.tiles.pending { position: relative; background-repeat: space;
+  background-image: linear-gradient(color-mix(in srgb, var(--tile-bg) 60%, transparent) 0 0); }
+/* Hides the squares past the last item on the last row. */
+.tiles.pending::after { content: ""; position: absolute; right: 0; bottom: 0;
+  width: var(--blank-w, 0); height: var(--blank-h, 0); background: var(--bg); }
 
 /* ------------------------------------------------------------------ timeline rail */
 
