@@ -32,8 +32,8 @@ Your original files are never moved or changed. Phobos keeps its own organised c
   you like, for people or animals – and see all of their pictures together. Tag yourself as
   the built-in **You**.
 - 🔎 **Search** by file name, description, place, person, tag, camera or date (try `2023-07`).
-- ✂️ **Crop photos**: drag a box, pick a shape like Square or 16:9, or let Phobos trim the
-  black borders around screenshots for you. Your original is kept in the Trash, just in case.
+- ✂️ **Crop and rotate photos**: drag a box, pick a shape like Square or 16:9, turn or flip the
+  photo, straighten a crooked horizon, or let Phobos trim the black borders around screenshots for you. Your original is kept in the Trash, just in case.
 - 📊 **Metrics and cleanup**: see how big your library is and how it grew over the years, and
   find things you might not want to keep: screenshots with black borders, screenshots of
   several monitors at once (keep just one screen), blank or broken shots, empty or tiny files,
@@ -118,8 +118,8 @@ live in the database, so do back it up.
 |-------|------|
 | Library | `/` search · `Ctrl`+click or `Shift`+click to select · `Ctrl+A` select all · `Esc` clear |
 | Thumbnails | arrows / `Home` `End` move · `Enter` open · `X` select · `Shift`+arrows select while moving · `F` favorite · `A` add to album · `P` place · `Del` trash (on the selection, or the focused thumbnail) · in Trash: `R` restore, `Del` delete forever |
-| Viewer | `←` `→` previous / next · `F` favorite · `I` details · `T` tag a person or pet · `A` add to album · `E` crop · `Del` trash · `Esc` close |
-| Cropping | aspect ratio menu locks the shape · `X` portrait / landscape · `Shift`+drag keeps the shape in Free · arrows move · `Shift`+arrows resize |
+| Viewer | `←` `→` previous / next · `F` favorite · `I` details · `T` tag a person or pet · `A` add to album · `E` crop & rotate · `Del` trash · `Esc` close |
+| Cropping | `[` `]` rotate left / right · Straighten slider (double-click: 0°) · aspect ratio menu locks the shape · `X` portrait / landscape · `Shift`+drag keeps the shape in Free · arrows move · `Shift`+arrows resize |
 
 ## Settings
 

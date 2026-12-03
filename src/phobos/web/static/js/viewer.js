@@ -1,6 +1,6 @@
 // Full-screen viewer (<dialog> opened with showModal()).
 // Keys: ←/→ navigate, F favorite, I info, T tag a person or pet (box around a face),
-// A add to album, E edit (crop), Del trash, Esc close.
+// A add to album, E edit (crop and rotate), Del trash, Esc close.
 
 import { api } from "./api.js";
 import { CropEditor } from "./editor.js";

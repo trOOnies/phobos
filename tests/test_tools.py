@@ -196,7 +196,7 @@ def test_crop_copy_respects_orientation(client: TestClient, src_dir: Path):
 @pytest.mark.parametrize(
     ("crop", "status"),
     [
-        ({"left": 0, "top": 0, "right": 1, "bottom": 1}, 400),  # nothing to crop
+        ({"left": 0, "top": 0, "right": 1, "bottom": 1}, 400),  # nothing to change
         ({"left": 0.6, "top": 0, "right": 0.5, "bottom": 1}, 400),  # inside out
         ({"left": 0, "top": 0, "right": 1.5, "bottom": 1}, 422),  # outside the picture
         ({"left": 0, "top": 0, "right": 0.01, "bottom": 0.01}, 400),  # too small
@@ -205,6 +205,79 @@ def test_crop_copy_respects_orientation(client: TestClient, src_dir: Path):
 def test_crop_validation(client: TestClient, items, crop, status):
     r = client.post(f"/api/media/{items['plain']}/edit", json={"crop": crop})
     assert r.status_code == status, r.text
+
+
+FULL = {"left": 0, "top": 0, "right": 1, "bottom": 1}
+
+
+def quadrants(path: Path, size=(80, 40)) -> Path:
+    """Red top-left quarter, the rest white: shows where a rotation or flip put the corner."""
+    w, h = size
+    img = Image.new("RGB", size, "white")
+    ImageDraw.Draw(img).rectangle((0, 0, w // 2 - 1, h // 2 - 1), fill="red")
+    img.save(path, quality=95)
+    return path
+
+
+def red_corner(settings, media: dict) -> str:
+    """Which corner of an edited photo is red: "tl", "tr", "bl" or "br"."""
+    with Image.open(settings.library_dir / media["rel_path"]) as im:
+        w, h = im.size
+        corners = {"tl": (2, 2), "tr": (w - 3, 2), "bl": (2, h - 3), "br": (w - 3, h - 3)}
+        for name, xy in corners.items():
+            r, g, _ = im.convert("RGB").getpixel(xy)
+            if r > 200 and g < 80:
+                return name
+    raise AssertionError("no red corner")
+
+
+@pytest.mark.parametrize(
+    ("turn", "expected"),
+    [
+        ({"rotate": 90}, ((40, 80), "tr")),
+        ({"rotate": 180}, ((80, 40), "br")),
+        ({"rotate": 270}, ((40, 80), "bl")),
+        ({"flip": True}, ((80, 40), "tr")),
+        ({"rotate": 90, "flip": True}, ((40, 80), "tl")),  # flipped after turning
+    ],
+)
+def test_rotate_and_flip(client: TestClient, src_dir: Path, no_ffmpeg, turn, expected):
+    size, corner = expected
+    mid = upload(client, quadrants(src_dir / "q.jpg"))
+    r = client.post(f"/api/media/{mid}/edit", json={"crop": FULL, **turn})
+    assert r.status_code == 200, r.text  # the whole picture is fine when it's turned
+    new = r.json()["media"]
+    assert (new["width"], new["height"]) == size
+    assert new["original_name"] == "q_edited.jpg"
+    assert red_corner(no_ffmpeg, new) == corner
+
+
+def test_straighten_keeps_the_canvas_and_crops_inside(client: TestClient, src_dir: Path):
+    mid = upload(client, textured(src_dir / "tilted.jpg"))  # 400 x 300
+    box = {"left": 0.2, "top": 0.2, "right": 0.8, "bottom": 0.8}
+    r = client.post(f"/api/media/{mid}/edit", json={"crop": box, "angle": 7.5, "rotate": 90})
+    assert r.status_code == 200, r.text
+    new = r.json()["media"]
+    assert (new["width"], new["height"]) == (180, 240)  # 60% of the turned 300 x 400
+    for angle in (-45.5, 46):
+        bad = client.post(f"/api/media/{mid}/edit", json={"crop": box, "angle": angle})
+        assert bad.status_code == 422
+    off_quarter = client.post(f"/api/media/{mid}/edit", json={"crop": box, "rotate": 45})
+    assert off_quarter.status_code == 422
+
+
+def test_turn_moves_points_and_faces():
+    size = (400, 200)
+    assert repo.Turn(90).point(0, 0, size) == pytest.approx((1, 0))
+    assert repo.Turn(270).point(0, 0, size) == pytest.approx((0, 1))
+    assert repo.Turn(0, True).point(0.25, 0.5, size) == pytest.approx((0.75, 0.5))
+    # The centre stays where it is.
+    assert repo.Turn(angle=30).point(0.5, 0.5, size) == pytest.approx((0.5, 0.5))
+    # 90 degrees clockwise on a square: the right-middle point goes to the bottom-middle.
+    assert repo.Turn(angle=90).point(1, 0.5, (100, 100)) == pytest.approx((0.5, 1))
+    face = {"x": 0.1, "y": 0.2, "w": 0.2, "h": 0.3}
+    assert repo.Turn(90).face(face, size) == pytest.approx({"x": 0.5, "y": 0.1, "w": 0.3, "h": 0.2})
+    assert repo.Turn().identity and not repo.Turn(angle=0.5).identity and repo.Turn(360).identity
 
 
 def test_crop_refuses_videos_and_gifs(client: TestClient, items, src_dir: Path):

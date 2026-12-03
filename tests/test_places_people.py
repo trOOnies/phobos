@@ -467,6 +467,18 @@ def test_cropping_moves_face_boxes(client: TestClient, located):
     assert people["Inside"] == pytest.approx({"x": 0.2, "y": 0.2, "w": 0.4, "h": 0.4})
 
 
+def test_rotating_moves_face_boxes(client: TestClient, located):
+    who = client.post("/api/people", json={"name": "Turned"}).json()["id"]
+    src = located["ba"]
+    tag(client, src, who, {"x": 0.1, "y": 0.2, "w": 0.2, "h": 0.3})
+    full = {"left": 0, "top": 0, "right": 1, "bottom": 1}
+    r = client.post(f"/api/media/{src}/edit", json={"crop": full, "rotate": 90, "flip": True})
+    assert r.status_code == 200, r.text
+    [person] = client.get(f"/api/media/{r.json()['media']['id']}").json()["people"]
+    # Turned clockwise the box sits top right (x 0.5-0.8); mirrored, top left (x 0.2-0.5).
+    assert person["face"] == pytest.approx({"x": 0.2, "y": 0.1, "w": 0.3, "h": 0.2})
+
+
 def test_crop_face_keeps_a_mostly_visible_face():
     face = {"x": 0.4, "y": 0.4, "w": 0.2, "h": 0.2}
     # 75% of it stays in: clipped to the edge.

@@ -53,22 +53,32 @@ class EditError(ValueError):
     """An edit that can't be done (shown to the user as is)."""
 
 
-def _render_crop(
-    src: Path, box: tuple[float, float, float, float]
+def _render_edit(
+    src: Path, box: tuple[float, float, float, float], turn: repo.Turn
 ) -> tuple[Image.Image, str, str, dict[str, Any]]:
-    """Cropped upright image plus the format, extension and save options to write it with."""
+    """The edited upright image (turned, then cropped) plus the format, extension and save
+    options to write it with."""
     left, top, right, bottom = box
     with Image.open(src) as im:
         exif = im.getexif()
         icc = im.info.get("icc_profile")
         img = ImageOps.exif_transpose(im)
+    quarter = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
+               270: Image.Transpose.ROTATE_90}.get(turn.rotate % 360)  # fmt: skip
+    if quarter is not None:
+        img = img.transpose(quarter)
+    if turn.flip:
+        img = ImageOps.mirror(img)
+    if turn.angle:
+        # PIL turns counter-clockwise; the canvas keeps its size (corners outside are lost).
+        img = img.rotate(-turn.angle, resample=Image.Resampling.BICUBIC, expand=False)
     w, h = img.size
     px = (round(left * w), round(top * h), round(right * w), round(bottom * h))
     if px[2] - px[0] < 8 or px[3] - px[1] < 8:
         raise EditError("The crop area is too small.")
-    if px == (0, 0, w, h):
-        raise EditError("Nothing to crop: the area covers the whole picture.")
-    out = img.crop(px)
+    if px == (0, 0, w, h) and turn.identity:
+        raise EditError("Nothing to change: the crop covers the whole picture.")
+    out = img.crop(px) if px != (0, 0, w, h) else img
 
     ext = src.suffix.lower()
     fmt = EDIT_FORMATS.get(ext)
@@ -367,11 +377,17 @@ class Library:
     # ------------------------------------------------------------------ editing
 
     def crop(
-        self, item: dict[str, Any], box: tuple[float, float, float, float], *, replace: bool
+        self,
+        item: dict[str, Any],
+        box: tuple[float, float, float, float],
+        *,
+        replace: bool,
+        turn: repo.Turn | None = None,
     ) -> int:
-        """Save a cropped copy of a photo and return its id.
+        """Save an edited (turned and/or cropped) copy of a photo and return its id.
 
-        ``box`` is (left, top, right, bottom) as fractions of the upright picture.
+        ``turn`` rotates and flips the upright picture first (see :class:`repo.Turn`); ``box``
+        is then (left, top, right, bottom) as fractions of the turned picture.
         The copy gets the original's date, description, favorite, tags and albums.
         With ``replace`` the original goes to the trash (restorable until emptied).
         """
@@ -389,8 +405,10 @@ class Library:
         if not src.exists():
             raise EditError("The original file is missing from the library folder.")
 
-        out, fmt, out_ext, kwargs = _render_crop(src, box)
-        name = f"{Path(item['original_name']).stem}_cropped{out_ext}"
+        turn = turn or repo.Turn()
+        out, fmt, out_ext, kwargs = _render_edit(src, box, turn)
+        suffix = "_cropped" if turn.identity else "_edited"
+        name = f"{Path(item['original_name']).stem}{suffix}{out_ext}"
         tmp = self.settings.incoming_dir / f"{uuid.uuid4().hex}{out_ext}"
         try:
             out.save(tmp, fmt, **kwargs)
@@ -406,11 +424,17 @@ class Library:
         with self.conn() as conn:
             if result.status == "imported":
                 repo.copy_media_details(
-                    conn, item["id"], result.media_id, take_over_covers=replace, crop=box
+                    conn,
+                    item["id"],
+                    result.media_id,
+                    take_over_covers=replace,
+                    crop=box,
+                    turn=turn,
+                    size=(item["width"] or 1, item["height"] or 1),
                 )
             if replace:
                 repo.trash(conn, [item["id"]])
-        log.info("cropped %s -> media %s%s", item["rel_path"], result.media_id,
+        log.info("edited %s -> media %s%s", item["rel_path"], result.media_id,
                  " (original trashed)" if replace else "")  # fmt: skip
         return result.media_id
 

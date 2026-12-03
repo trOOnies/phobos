@@ -39,6 +39,10 @@
     <symbol id="i-crop" viewBox="0 0 24 24"><path d="M7 3v12a2 2 0 0 0 2 2h12M3 7h12a2 2 0 0 1 2 2v12"/></symbol>
     <symbol id="i-portrait" viewBox="0 0 24 24"><rect x="6.5" y="3.5" width="11" height="17" rx="2"/></symbol>
     <symbol id="i-landscape" viewBox="0 0 24 24"><rect x="3.5" y="6.5" width="17" height="11" rx="2"/></symbol>
+    <symbol id="i-rotate-left" viewBox="0 0 24 24"><path d="M3 4v5h5"/><path d="M3.6 9A8.5 8.5 0 1 1 5 16"/></symbol>
+    <symbol id="i-rotate-right" viewBox="0 0 24 24"><path d="M21 4v5h-5"/><path d="M20.4 9A8.5 8.5 0 1 0 19 16"/></symbol>
+    <symbol id="i-flip-h" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2.5"/><path d="M9 7 3 17h6z"/><path d="m15 7 6 10h-6z" fill="currentColor"/></symbol>
+    <symbol id="i-flip-v" viewBox="0 0 24 24"><path d="M3 12h18" stroke-dasharray="2 2.5"/><path d="M7 9 17 3v6z"/><path d="m7 15 10 6v-6z" fill="currentColor"/></symbol>
     <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
     <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M15.5 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></symbol>
     <symbol id="i-paw" viewBox="0 0 24 24"><ellipse cx="6" cy="11" rx="1.8" ry="2.3"/><ellipse cx="9.6" cy="6.6" rx="1.8" ry="2.4"/><ellipse cx="14.4" cy="6.6" rx="1.8" ry="2.4"/><ellipse cx="18" cy="11" rx="1.8" ry="2.3"/><path d="M12 12.5c-2.6 0-5 3.2-5 5.4 0 1.5 1.2 2.3 2.6 2.1 1-.1 1.6-.6 2.4-.6s1.4.5 2.4.6c1.4.2 2.6-.6 2.6-2.1 0-2.2-2.4-5.4-5-5.4z"/></symbol>
@@ -91,7 +95,7 @@
         <button type="button" class="icon-btn" data-v="favorite" aria-label="Favorite (F)" title="Favorite (F)" aria-pressed="false"><svg><use href="#i-heart"/></svg></button>
         <button type="button" class="icon-btn" data-v="album" aria-label="Add to album (A)" title="Add to album (A)"><svg><use href="#i-album"/></svg></button>
         <button type="button" class="icon-btn" data-v="face" aria-label="Tag a person or pet (T)" title="Tag a person or pet: drag a box around their face (T)"><svg><use href="#i-face"/></svg></button>
-        <button type="button" class="icon-btn" data-v="edit" aria-label="Edit (E)" title="Edit: crop (E)"><svg><use href="#i-crop"/></svg></button>
+        <button type="button" class="icon-btn" data-v="edit" aria-label="Edit (E)" title="Edit: crop and rotate (E)"><svg><use href="#i-crop"/></svg></button>
         <a class="icon-btn" data-v="download" aria-label="Download original" title="Download original" download><svg><use href="#i-download"/></svg></a>
         <button type="button" class="icon-btn" data-v="trash" aria-label="Move to trash (Del)" title="Move to trash (Del)"><svg><use href="#i-trash"/></svg></button>
         <button type="button" class="icon-btn" data-v="info" aria-label="Info (I)" title="Info (I)" aria-pressed="false"><svg><use href="#i-info"/></svg></button>
@@ -359,7 +363,7 @@
           </section>
 
           <section class="card help-page" data-topic="cropping">
-            <h2 tabindex="-1">Cropping a photo</h2>
+            <h2 tabindex="-1">Cropping and rotating a photo</h2>
             <ul>
               <li>Open a photo and click the <strong>crop</strong> button (or press <kbd>E</kbd>).</li>
               <li>Drag the box or its corners and edges.</li>
@@ -368,12 +372,18 @@
                 <strong>4:3</strong>, <strong>5:4</strong> (8&times;10) or <strong>7:5</strong> (5&times;7). Resizing then keeps
                 that shape. The two buttons next to it (or <kbd>X</kbd>) turn it portrait or landscape.
                 <strong>Free</strong> lets you drag any shape; hold <kbd>Shift</kbd> while dragging to keep the current one.</li>
+              <li>The arrows at the top turn the photo a quarter left or right (or press <kbd>[</kbd> and <kbd>]</kbd>);
+                the two buttons next to them flip it left-right or upside down.</li>
+              <li>To straighten a crooked horizon, drag the <strong>Straighten</strong> slider at the bottom (up to
+                45&deg; either way); a finer grid helps you line it up. The crop shrinks so no empty corners get in,
+                and grows back as you level the photo again. Double-click the slider or click the angle to go back to 0&deg;.</li>
+              <li><strong>Reset</strong> undoes everything: crop, rotation and flips.</li>
               <li><strong>Trim black borders</strong> finds the picture inside a black screenshot background for you.
                 In a screenshot of several monitors, buttons like <strong>Left screen</strong> keep just that screen.</li>
-              <li><strong>Save</strong> keeps the cropped photo and puts the original in the Trash, just in case.
+              <li><strong>Save</strong> keeps the edited photo and puts the original in the Trash, just in case.
                 <strong>Save as copy</strong> keeps both.</li>
-              <li>The cropped photo keeps its date, description, place, people, tags, albums and favorite.
-                Face boxes move with the crop; someone whose face was cropped out isn't tagged in the new photo.</li>
+              <li>The edited photo keeps its date, description, place, people, tags, albums and favorite.
+                Face boxes turn and move with it; someone whose face was cropped out isn't tagged in the new photo.</li>
             </ul>
           </section>
 
@@ -436,7 +446,8 @@
               <dt><kbd>T</kbd></dt><dd>Tag a person or pet (drag a box around their face)</dd>
               <dt><kbd>A</kbd></dt><dd>Add to album</dd>
               <dt><kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt><dd>Move between albums in the Add to album window</dd>
-              <dt><kbd>E</kbd></dt><dd>Crop the photo</dd>
+              <dt><kbd>E</kbd></dt><dd>Crop and rotate the photo</dd>
+              <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>While cropping: rotate left / right</dd>
               <dt><kbd>X</kbd></dt><dd>While cropping: portrait / landscape</dd>
               <dt><kbd>Shift</kbd> + drag</dt><dd>While cropping in Free: keep the shape</dd>
               <dt><kbd>Del</kbd></dt><dd>Move to trash</dd>

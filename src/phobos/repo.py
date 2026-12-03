@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -504,6 +505,43 @@ def set_face(
     )
 
 
+@dataclass(frozen=True)
+class Turn:
+    """How an edit turns the upright picture, before cropping: ``rotate`` degrees clockwise
+    (a quarter-turn multiple), then mirrored left-right with ``flip``, then straightened by
+    ``angle`` degrees clockwise about its centre, on a canvas the size of the turned picture."""
+
+    rotate: int = 0
+    flip: bool = False
+    angle: float = 0.0
+
+    @property
+    def identity(self) -> bool:
+        return self.rotate % 360 == 0 and not self.flip and not self.angle
+
+    def point(self, x: float, y: float, size: tuple[int, int]) -> tuple[float, float]:
+        """Where (x, y), as fractions of the upright picture of ``size`` pixels, ends up."""
+        w, h = size
+        for _ in range(self.rotate % 360 // 90):
+            x, y, w, h = 1 - y, x, h, w
+        if self.flip:
+            x = 1 - x
+        if self.angle:
+            a = math.radians(self.angle)
+            px, py = (x - 0.5) * w, (y - 0.5) * h
+            x = (px * math.cos(a) - py * math.sin(a)) / w + 0.5
+            y = (px * math.sin(a) + py * math.cos(a)) / h + 0.5
+        return x, y
+
+    def face(self, face: dict[str, float], size: tuple[int, int]) -> dict[str, float]:
+        """A face box after the turn: the box around its turned corners."""
+        xs, ys = zip(*(
+            self.point(face["x"] + dx * face["w"], face["y"] + dy * face["h"], size)
+            for dx in (0, 1) for dy in (0, 1)
+        ), strict=True)  # fmt: skip
+        return {"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys)}
+
+
 def crop_face(
     face: dict[str, float], box: tuple[float, float, float, float]
 ) -> dict[str, float] | None:
@@ -715,9 +753,12 @@ def copy_media_details(
     *,
     take_over_covers: bool = False,
     crop: tuple[float, float, float, float] | None = None,
+    turn: Turn | None = None,
+    size: tuple[int, int] = (1, 1),
 ) -> None:
     """Give an edited copy the original's date, description, favorite, place, tags,
-    people and albums. Face boxes move with ``crop`` (the box the copy was cut from);
+    people and albums. Face boxes move with ``turn`` (rotation and flips of the upright
+    picture of ``size`` pixels) and ``crop`` (the box the copy was then cut from);
     someone whose face was cropped out isn't tagged in the copy."""
     box = crop or (0.0, 0.0, 1.0, 1.0)
     people = media_people(conn, src_id)
@@ -742,7 +783,8 @@ def copy_media_details(
             (dst_id, src_id),
         )
         for p in people:
-            if face := crop_face(p["face"], box):
+            moved = turn.face(p["face"], size) if turn and not turn.identity else p["face"]
+            if face := crop_face(moved, box):
                 set_face(conn, dst_id, p["id"], face, tagged_at=tagged_at.get(p["id"]))
         conn.execute(
             "INSERT OR IGNORE INTO album_media (album_id, media_id, added_at) "

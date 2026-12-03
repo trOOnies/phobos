@@ -350,7 +350,10 @@ class CropBox(BaseModel):
 
 
 class EditIn(BaseModel):
-    crop: CropBox
+    crop: CropBox  # of the picture after rotate, flip and angle
+    rotate: Literal[0, 90, 180, 270] = 0  # clockwise
+    flip: bool = False  # mirror left-right (after rotate)
+    angle: float = Field(0.0, ge=-45, le=45)  # straighten, degrees clockwise (after flip)
     # copy: keep the original next to the edit; replace: the original goes to the trash
     mode: Literal["copy", "replace"] = "copy"
 
@@ -361,7 +364,10 @@ def edit_media(media_id: int, body: EditIn, conn: ConnDep, library: LibraryDep) 
     c = body.crop
     try:
         new_id = library.crop(
-            item, (c.left, c.top, c.right, c.bottom), replace=body.mode == "replace"
+            item,
+            (c.left, c.top, c.right, c.bottom),
+            replace=body.mode == "replace",
+            turn=repo.Turn(body.rotate, body.flip, body.angle),
         )
     except EditError as exc:
         raise HTTPException(400, str(exc)) from exc
