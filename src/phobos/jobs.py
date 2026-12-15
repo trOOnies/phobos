@@ -1,5 +1,8 @@
 """Background jobs (folder imports, library rescans, finding faces and converting).
 
+Folder imports also open the ``.zip`` files they find (see :mod:`phobos.archives`);
+a zip uploaded from the browser is imported the same way, as its own job.
+
 Jobs run one at a time on a dedicated thread; each job fans files out to a
 small worker pool (hashing, metadata and thumbnails are I/O- and C-bound, so
 threads parallelise well). Live progress lives in memory; every run is also
@@ -20,7 +23,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from phobos import formats, repo
+from phobos import archives, formats, repo
+from phobos.archives import Member
 from phobos.detect import DetectorUnavailable
 from phobos.library import EditError, ImportResult, Library
 from phobos.repo import now_iso
@@ -33,12 +37,14 @@ SAVE_EVERY = 200  # files between progress writes to the history table
 UNREACHABLE_LIMIT = 3
 
 JobFn = Callable[[sqlite3.Connection], None]
+# A file on disk, a photo inside a zip, or an entry already refused while scanning.
+Task = Path | Member | ImportResult
 
 
 @dataclass
 class Job:
-    kind: str  # import | rescan | faces | convert
-    path: str
+    kind: str  # import | rescan | faces | convert | upload (a zip sent from the browser)
+    path: str  # the folder or file; for uploads, a label like "Photos.zip (from the browser)"
     recursive: bool = True
     import_id: int | None = None  # row in the ``imports`` history table
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
@@ -90,6 +96,7 @@ class JobManager:
         self._lock = threading.Lock()
         self._runner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phobos-job")
         self._closing = False
+        self._temp_files: dict[str, Path] = {}  # job id -> file to delete when it ends
 
     def list(self) -> list[Job]:
         with self._lock:
@@ -108,10 +115,24 @@ class JobManager:
         return job
 
     def submit_import(self, path: Path, recursive: bool = True) -> Job:
+        """Import a folder, a photo or video, or a zip file."""
         if not path.exists():
             raise FileNotFoundError(f"{path} does not exist")
         job = Job(kind="import", path=str(path), recursive=recursive)
         return self._submit(job, lambda conn: self._run_import(job, conn, path, recursive))
+
+    def submit_uploaded_zip(self, path: Path, name: str) -> Job:
+        """Import a zip received from the browser, then delete it (it is our own temp copy)."""
+        job = Job(kind="upload", path=f"{name} (from the browser)")
+        self._temp_files[job.id] = path
+        try:
+            return self._submit(
+                job, lambda conn: self._run_import(job, conn, path, recursive=True, shown_as=name)
+            )
+        except BaseException:
+            self._temp_files.pop(job.id, None)
+            path.unlink(missing_ok=True)
+            raise
 
     def submit_rescan(self) -> Job:
         job = Job(kind="rescan", path=str(self.library.settings.library_dir))
@@ -187,6 +208,8 @@ class JobManager:
                 job.status = "failed"
                 job.message = str(exc)
             finally:
+                if temp := self._temp_files.pop(job.id, None):  # even if cancelled while queued
+                    temp.unlink(missing_ok=True)
                 job.finished_at = now_iso()
                 self._save(conn, job, finished=True)
                 if job.kind == "convert":
@@ -221,29 +244,47 @@ class JobManager:
             log.exception("could not update import history #%s", job.import_id)
 
     def _record(
-        self, conn: sqlite3.Connection, job: Job, source: Path, result: ImportResult
+        self, conn: sqlite3.Connection, job: Job, source: str, result: ImportResult
     ) -> None:
         job.record(result)
         if result.status == "duplicate" and result.media_id and job.import_id is not None:
             try:
-                repo.add_import_duplicate(conn, job.import_id, str(source), result.media_id)
+                repo.add_import_duplicate(conn, job.import_id, source, result.media_id)
             except sqlite3.Error:
                 log.exception("could not record duplicate %s", source)
         if job.processed % SAVE_EVERY == 0:
             self._save(conn, job)  # progress survives a crash mid-import
 
     def _process(
-        self, job: Job, conn: sqlite3.Connection, files: list[Path], **import_kwargs: Any
+        self, job: Job, conn: sqlite3.Connection, tasks: list[Task], **import_kwargs: Any
     ) -> None:
-        job.total = len(files)
+        job.total = len(tasks)
         job.status = "running"
         self._save(conn, job)
-        with ThreadPoolExecutor(self.workers, thread_name_prefix="phobos-import") as pool:
-            pending = iter(files)
-            futures: dict[Future[ImportResult], Path] = {}
+        zips = archives.ZipCache()
+        try:
+            self._process_tasks(job, conn, tasks, zips, import_kwargs)
+        finally:
+            zips.close()
 
-            def submit(path: Path) -> None:
-                futures[pool.submit(self.library.import_file, path, **import_kwargs)] = path
+    def _process_tasks(
+        self, job: Job, conn: sqlite3.Connection, tasks: list[Task],
+        zips: archives.ZipCache, import_kwargs: dict[str, Any],
+    ) -> None:  # fmt: skip
+        with ThreadPoolExecutor(self.workers, thread_name_prefix="phobos-import") as pool:
+            pending = iter(tasks)
+            futures: dict[Future[ImportResult], str] = {}
+
+            def submit(task: Task) -> None:
+                if isinstance(task, ImportResult):
+                    future: Future[ImportResult] = Future()
+                    future.set_result(task)
+                    futures[future] = task.name
+                elif isinstance(task, Member):
+                    futures[pool.submit(self.library.import_member, zips, task)] = task.source
+                else:
+                    future = pool.submit(self.library.import_file, task, **import_kwargs)
+                    futures[future] = str(task)
 
             # Bounded submission so cancelling stops promptly on huge folders.
             for path in pending:
@@ -262,16 +303,33 @@ class JobManager:
                 if nxt is not None:
                     submit(nxt)
 
-    def _run_import(self, job: Job, conn: sqlite3.Connection, path: Path, recursive: bool) -> None:
+    def _run_import(
+        self, job: Job, conn: sqlite3.Connection, path: Path, recursive: bool, shown_as: str = ""
+    ) -> None:
+        """``shown_as`` names ``path`` to the user when it is a temp file (an uploaded zip)."""
         job.status = "scanning"
-        files: list[Path] = []
+        tasks: list[Task] = []
         for p in self.library.iter_import_candidates(path, recursive):
-            files.append(p)
-            job.total = len(files)
+            if archives.is_archive(p):
+                tasks.extend(self._scan_archive(p, shown_as if p == path else ""))
+            else:
+                tasks.append(p)
+            job.total = len(tasks)
             if job.cancel_requested:
                 job.status = "cancelled"
                 return
-        self._process(job, conn, files)
+        self._process(job, conn, tasks)
+
+    @staticmethod
+    def _scan_archive(path: Path, shown_as: str = "") -> list[Task]:
+        """The photos and videos to import from a zip, plus a problem per refused entry."""
+        try:
+            members, refused = archives.scan(path, shown_as)
+        except (archives.ArchiveError, OSError) as exc:
+            log.warning("zip %s refused: %s", path, exc)
+            return [ImportResult("error", shown_as or path.name, message=str(exc))]
+        log.info("zip %s: %d photos/videos, %d refused", path, len(members), len(refused))
+        return [*members, *(ImportResult("error", r.label, message=r.reason) for r in refused)]
 
     def _run_rescan(self, job: Job, conn: sqlite3.Connection) -> None:
         job.status = "scanning"

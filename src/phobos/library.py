@@ -27,7 +27,7 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
-from phobos import analysis, db, detect, formats, places, repo, thumbs
+from phobos import analysis, archives, db, detect, formats, places, repo, thumbs
 from phobos.config import Settings
 from phobos.metadata import extract_metadata, local_tz
 from phobos.paths import iter_media_files, library_rel_path, media_kind, mime_type
@@ -289,8 +289,40 @@ class Library:
             tmp.unlink(missing_ok=True)
 
     def iter_import_candidates(self, root: Path, recursive: bool = True) -> Iterator[Path]:
+        """Photos, videos and zip files to import from ``root`` (a folder or one file)."""
         skip = self.settings.library_dir if root != self.settings.library_dir else None
-        return iter_media_files(root, recursive=recursive, skip=skip)
+        return iter_media_files(root, recursive=recursive, skip=skip, archives=True)
+
+    def zip_scratch(self) -> Path:
+        """Where zips uploaded from the browser wait to be unpacked."""
+        folder = self.settings.incoming_dir / "zips"
+        folder.mkdir(exist_ok=True)
+        return folder
+
+    def clear_zip_scratch(self) -> int:
+        """Delete zips and unpacked photos left behind by a crash (call before any job runs)."""
+        scratch = self.settings.incoming_dir
+        leftovers = [*scratch.glob("zip-*"), *scratch.glob("zips/*")]
+        for p in leftovers:
+            p.unlink(missing_ok=True)
+        return len(leftovers)
+
+    def import_member(self, zips: archives.ZipCache, member: archives.Member) -> ImportResult:
+        """Import one photo or video from inside a zip file (see :mod:`phobos.archives`)."""
+        try:
+            with zips.open_member(member) as src, archives.extracted(
+                src, member, self.settings.incoming_dir,
+                also_needs_room=(self.settings.library_dir,),
+            ) as tmp:  # fmt: skip
+                result = self.import_file(
+                    tmp, original_name=member.name, fallback_time=member.modified, move=True
+                )
+        except (archives.ArchiveError, OSError, EOFError, NotImplementedError, RuntimeError,
+                ValueError) as exc:  # fmt: skip
+            log.warning("could not unpack %s: %s", member.source, exc)
+            return ImportResult("error", member.label, message=str(exc) or type(exc).__name__)
+        result.name = member.label
+        return result
 
     def iter_unindexed(self) -> tuple[list[Path], list[dict[str, Any]]]:
         """Files in the library missing from the DB, and DB rows whose file is gone."""

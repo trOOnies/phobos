@@ -8,7 +8,8 @@ import logging
 import os
 import shutil
 import sqlite3
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -28,7 +29,7 @@ from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from phobos import __version__, analysis, detect, formats, repo
+from phobos import __version__, analysis, archives, detect, formats, repo
 from phobos.jobs import JobManager
 from phobos.library import EditError, Library
 from phobos.paths import browse_roots, list_folder, normalize_input_path, to_windows_path
@@ -913,6 +914,8 @@ def finish_upload_session(import_id: int, conn: ConnDep) -> dict[str, Any]:
 def upload(
     library: LibraryDep,
     file: Annotated[UploadFile, File()],
+    *,
+    jobs: JobsDep,
     last_modified: Annotated[int | None, Form()] = None,
     import_id: Annotated[int | None, Form()] = None,
     source: Annotated[str | None, Form(max_length=4096)] = None,
@@ -921,6 +924,8 @@ def upload(
         with dest.open("wb") as out:
             shutil.copyfileobj(file.file, out, 1024 * 1024)
 
+    if archives.is_archive(file.filename or ""):
+        return _upload_zip(library, jobs, file, write)
     result = library.import_upload(write, file.filename or "upload", last_modified)
     if import_id is not None:
         with library.conn() as conn:
@@ -931,6 +936,30 @@ def upload(
                         conn, import_id, source or result.name, result.media_id
                     )
     return result.as_dict()
+
+
+def _upload_zip(
+    library: Library, jobs: JobManager, file: UploadFile, write: Callable[[Path], None]
+) -> dict[str, Any]:
+    """Keep an uploaded zip in scratch space and unpack it in a background job.
+
+    The job gets its own history entry, like a folder import.
+    """
+    name = Path((file.filename or "upload.zip").replace("\\", "/")).name[:200] or "upload.zip"
+    if file.size is not None:
+        try:
+            archives.ensure_free_space(file.size, library.settings.incoming_dir)
+        except archives.ArchiveError as exc:
+            raise HTTPException(507, str(exc)) from exc
+    tmp = library.zip_scratch() / f"{uuid.uuid4().hex}.zip"
+    try:
+        write(tmp)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    job = jobs.submit_uploaded_zip(tmp, name)
+    return {"status": "unpacking", "name": name, "media_id": None, "message": "",
+            "job": job.as_dict()}  # fmt: skip
 
 
 class ImportIn(BaseModel):

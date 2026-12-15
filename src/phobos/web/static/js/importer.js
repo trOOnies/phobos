@@ -1,5 +1,6 @@
 // Import page: browser uploads (drag & drop, file/folder pickers) and server-side
-// folder imports (paths like C:\Users\me\Pictures or /mnt/c/... ).
+// folder imports (paths like C:\Users\me\Pictures or /mnt/c/... ). Zip files are
+// opened by the server in both cases: an uploaded zip becomes its own background job.
 
 import { api, qs } from "./api.js";
 import { displayPath, showDuplicates } from "./duplicates.js";
@@ -12,7 +13,9 @@ const MEDIA_EXT = new Set([
 ]);
 const CONCURRENCY = 3;
 
-const isMedia = (file) => MEDIA_EXT.has(file.name.split(".").pop().toLowerCase());
+const extOf = (file) => file.name.split(".").pop().toLowerCase();
+const isMedia = (file) => MEDIA_EXT.has(extOf(file));
+const isZip = (file) => extOf(file) === "zip";
 
 // Dropped folders: File -> "Trip/IMG_1.jpg". Browsers never reveal the full path on disk.
 const sourcePaths = new WeakMap();
@@ -44,20 +47,26 @@ class Uploader {
   listeners = new Set();
 
   add(files) {
-    const media = [...files].filter(isMedia);
-    const ignored = files.length - media.length;
-    if (ignored) toast(`Ignoring ${plural(ignored, "file")} that aren't photos or videos`);
-    if (!media.length) return;
+    const wanted = [...files].filter((f) => isMedia(f) || isZip(f));
+    const ignored = files.length - wanted.length;
+    if (ignored) toast(`Ignoring ${plural(ignored, "file")} that aren't photos, videos or zip files`);
+    if (!wanted.length) return;
     if (!this.stats || (!this.active && !this.queue.length)) {
-      this.stats = { total: 0, done: 0, imported: 0, duplicate: 0, skipped: 0, error: 0, bytes: 0, sent: 0, errors: [] };
+      this.stats = { total: 0, done: 0, imported: 0, duplicate: 0, skipped: 0, error: 0, unpacking: 0,
+        bytes: 0, sent: 0, errors: [] };
       this.entry = null;
+      this.session = null;
+    }
+    // Loose photos share one history entry; each zip gets its own (the server unpacks it as a job).
+    const media = wanted.filter(isMedia);
+    if (media.length && !this.session) {
       // Uploads still work if the history entry can't be created.
       this.session = api.post("/api/uploads", { label: describeBatch(media) })
         .then((entry) => { this.entry = entry; return entry; }, () => null);
     }
-    this.stats.total += media.length;
-    this.stats.bytes += media.reduce((s, f) => s + f.size, 0);
-    this.queue.push(...media);
+    this.stats.total += wanted.length;
+    this.stats.bytes += wanted.reduce((s, f) => s + f.size, 0);
+    this.queue.push(...wanted);
     this.#pump();
     this.#emit();
   }
@@ -72,11 +81,14 @@ class Uploader {
         last = p;
         this.#emit();
       };
-      this.session
-        .then((entry) => api.upload(file, onProgress, { import_id: entry?.id, source: sourceOf(file) }))
+      const sent = isZip(file)
+        ? api.upload(file, onProgress)
+        : this.session.then((entry) => api.upload(file, onProgress, { import_id: entry?.id, source: sourceOf(file) }));
+      sent
         .then((r) => {
           this.stats[r.status] = (this.stats[r.status] ?? 0) + 1;
           if (r.status === "error") this.stats.errors.push(`${r.name}: ${r.message}`);
+          if (r.status === "unpacking") dispatchEvent(new CustomEvent("phobos:jobs-changed"));
         })
         .catch((err) => {
           this.stats.error++;
@@ -101,9 +113,11 @@ class Uploader {
       this.#emit();
     }
     dispatchEvent(new CustomEvent("phobos:imports-changed"));
-    const parts = [`${plural(s.imported, "new item")}`];
+    const parts = [];
+    if (s.unpacking < s.total) parts.push(`${plural(s.imported, "new item")}`);
     if (s.duplicate) parts.push(`${s.duplicate} already in library`);
     if (s.error) parts.push(`${s.error} failed`);
+    if (s.unpacking) parts.push(`${plural(s.unpacking, "zip file")} unpacking in the background (progress on the Import page)`);
     let action = {};
     if (s.imported) action = { action: "View", onAction: () => { location.hash = "#/library"; } };
     else if (s.duplicate && this.entry) {
@@ -183,7 +197,7 @@ export function renderImport(container, { onDispose }) {
         const j = jobs.find((x) => x.id === id);
         if (j && j.finished_at) {
           finished = true;
-          toast(`${j.kind === "rescan" ? "Rescan" : "Import"} ${j.status}: ${plural(j.imported, "new item")}, ${j.duplicates} duplicates, ${j.failed} errors`,
+          toast(`${JOB_LABEL[j.kind] ?? "Import"} ${j.status}: ${plural(j.imported, "new item")}, ${j.duplicates} duplicates, ${j.failed} errors`,
             j.duplicates ? { action: "Show duplicates", onAction: () => showDuplicates({ ...j, id: j.import_id }) } : {});
         }
       }
@@ -198,17 +212,21 @@ export function renderImport(container, { onDispose }) {
     }
   };
   const onImportsChanged = () => loadHistory();
+  const onJobsChanged = () => { clearTimeout(timer); poll(); };
   addEventListener("phobos:imports-changed", onImportsChanged);
+  addEventListener("phobos:jobs-changed", onJobsChanged);
   page.addEventListener("job-started", () => { clearTimeout(timer); poll(); });
   poll().then(loadHistory);
   loadInfo(infoCard);
   onDispose(() => {
     clearTimeout(timer);
     removeEventListener("phobos:imports-changed", onImportsChanged);
+    removeEventListener("phobos:jobs-changed", onJobsChanged);
   });
 }
 
 const KIND_LABEL = { import: "Folder import", upload: "Browser upload", rescan: "Library rescan" };
+const JOB_LABEL = { import: "Import", upload: "Unzip", rescan: "Rescan" }; // running jobs
 
 function countsText(r) {
   return `${plural(r.imported, "new item")} · ${plural(r.duplicates, "duplicate")}`
@@ -239,11 +257,11 @@ function renderHistory(list, rows, jobs) {
 }
 
 function uploadCard() {
-  const fileInput = h("input", { type: "file", multiple: true, accept: "image/*,video/*,.heic,.heif", hidden: true });
+  const fileInput = h("input", { type: "file", multiple: true, accept: "image/*,video/*,.heic,.heif,.zip", hidden: true });
   fileInput.addEventListener("change", () => { uploader.add([...fileInput.files]); fileInput.value = ""; });
   const zone = h("div.dropzone", {},
     icon("import"),
-    h("strong", { text: "Drag photos, videos or whole folders here" }),
+    h("strong", { text: "Drag photos, videos, whole folders or .zip files here" }),
     h("span", { text: "or" }),
     h("div.row", {},
       button("Choose files", { cls: "btn primary", onclick: () => fileInput.click() }),
@@ -265,7 +283,8 @@ function uploadCard() {
     progress.hidden = false;
     bar.style.width = `${s.bytes ? Math.min(100, (s.sent / s.bytes) * 100) : 100}%`;
     summary.textContent = `${s.done}/${s.total} files (${formatBytes(s.sent)} of ${formatBytes(s.bytes)}) · `
-      + `${s.imported} new · ${s.duplicate} duplicates${s.skipped ? ` · ${s.skipped} skipped` : ""}${s.error ? ` · ${s.error} failed` : ""}`;
+      + `${s.imported} new · ${s.duplicate} duplicates${s.skipped ? ` · ${s.skipped} skipped` : ""}${s.error ? ` · ${s.error} failed` : ""}`
+      + `${s.unpacking ? ` · ${plural(s.unpacking, "zip")} unpacking` : ""}`;
     errors.hidden = !s.errors.length;
     errors.querySelector("ul").replaceChildren(...s.errors.slice(-100).map((e) => h("li", { text: e })));
   };
@@ -274,7 +293,8 @@ function uploadCard() {
 
   return h("section.card", {},
     h("h2", { text: "Upload from this browser" }),
-    h("p", { text: "Files are copied into the library; your originals are not touched. Duplicates are detected and skipped." }),
+    h("p", { text: "Files are copied into the library; your originals are not touched. Duplicates are detected and skipped. "
+      + "Photos and videos inside .zip files are unpacked for you." }),
     zone, progress, h("div.upload-foot", {}, summary, dupBtn), errors);
 }
 
@@ -315,7 +335,8 @@ function folderCard() {
   });
   return h("section.card", {},
     h("h2", { text: "Import a folder on this computer" }),
-    h("p", { text: "Best for large collections: the server reads the folder directly. Paste a path from Windows Explorer's address bar." }),
+    h("p", { text: "Best for large collections: the server reads the folder directly. Paste a path from Windows Explorer's address bar. "
+      + "Zip files in the folder are opened too." }),
     form, h("div", { id: "jobs" }));
 }
 
@@ -325,7 +346,7 @@ function renderJobs(box, jobs) {
     const running = !j.finished_at;
     return h("div.job", {},
       h("div.row", {},
-        h("strong", { text: `${j.kind === "rescan" ? "Rescan" : "Import"} · ${j.status}` }),
+        h("strong", { text: `${JOB_LABEL[j.kind] ?? "Import"} · ${j.status}` }),
         running ? button("Cancel", {
           onclick: async () => { try { await api.post(`/api/jobs/${j.id}/cancel`); } catch (err) { toastError(err); } },
         }) : null),

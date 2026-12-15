@@ -85,10 +85,19 @@ def library_rel_path(taken_at: datetime, sha256: str, ext: str) -> str:
     return f"{taken_at:%Y}/{taken_at:%m}/{stamp}_{sha256[:8]}{ext.lower()}"
 
 
-def iter_media_files(root: Path, *, recursive: bool = True, skip: Path | None = None):
-    """Yield supported media files under ``root`` (hidden entries are skipped)."""
+def iter_media_files(
+    root: Path, *, recursive: bool = True, skip: Path | None = None, archives: bool = False
+):
+    """Yield supported media files under ``root`` (hidden entries are skipped).
+
+    With ``archives``, ``.zip`` files are yielded too (their contents are read later).
+    """
+
+    def wanted(p: Path) -> bool:
+        return media_kind(p) is not None or (archives and p.suffix.lower() == ".zip")
+
     if root.is_file():
-        if media_kind(root):
+        if wanted(root):
             yield root
         return
     pattern = "**/*" if recursive else "*"
@@ -98,7 +107,7 @@ def iter_media_files(root: Path, *, recursive: bool = True, skip: Path | None = 
             continue
         if skip is not None and p.is_relative_to(skip):
             continue
-        if p.is_file() and media_kind(p):
+        if wanted(p) and p.is_file():
             yield p
 
 

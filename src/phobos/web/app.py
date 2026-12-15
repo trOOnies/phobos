@@ -59,6 +59,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         library = Library(settings)
         app.state.library = library
+        if leftovers := library.clear_zip_scratch():
+            log.info("deleted %d leftover file(s) from unpacking zips", leftovers)
         app.state.jobs = JobManager(library)
         app.state.jobs.fill_places()
         with library.conn() as conn:

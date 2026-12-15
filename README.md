@@ -80,6 +80,9 @@ make serve                   # or: phobos-web
   folders and every Windows drive are one click away.
 - Or paste a folder path straight from Windows Explorer, like `C:\Users\you\Pictures`.
 - Or just drag photos and folders onto the page.
+- **Zip files** work too: photos and videos inside them are taken out for you, whether you
+  drop the zip on the page or it's in a folder you import. Suspicious zips (password-protected,
+  "zip bombs", zips inside zips) are skipped safely.
 
 When you're done, click the **door** in the top right corner to close Phobos. Next time,
 run `make serve` again.
