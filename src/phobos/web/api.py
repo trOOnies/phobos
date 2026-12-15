@@ -713,7 +713,8 @@ def detect_in_media(
 ) -> dict[str, Any]:
     """Send a photo to the detection server set up for ``kind`` and say what it found:
     ``items`` with ``label``, ``score`` (0-1, or null) and ``box`` as {x, y, w, h}
-    fractions of the upright picture. Nothing is tagged."""
+    fractions of the upright picture. ``sent`` says whether the server got the picture or
+    a file path (``detector_input``). Nothing is tagged."""
     item = _require_media(conn, media_id)
     if kind not in library.settings.detectors:
         raise HTTPException(409, f"No {kind} detector is set up in the config.")
@@ -725,7 +726,10 @@ def detect_in_media(
         raise HTTPException(503, str(exc)) from exc
     except detect.DetectionError as exc:
         raise HTTPException(502, str(exc)) from exc
-    return {"media_id": media_id, "kind": kind, "items": [d.as_dict() for d in found]}
+    sent = "path" if library.settings.detector_sends_path(kind) else "image"
+    return {
+        "media_id": media_id, "kind": kind, "sent": sent, "items": [d.as_dict() for d in found],
+    }  # fmt: skip
 
 
 class FaceJobIn(BaseModel):

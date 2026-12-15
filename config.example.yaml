@@ -35,3 +35,7 @@ allowed_hosts: []
 # detectors:
 #   faces: http://127.0.0.1:8010/detect
 detector_timeout: 60  # seconds per photo
+# How photos reach the detector: image (the picture is sent), path (the server reads the
+# file from disk; only allowed for a server on this computer), or auto (path when the
+# server is local, image otherwise).
+detector_input: image

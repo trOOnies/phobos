@@ -388,10 +388,26 @@ class Library:
             raise detect.DetectionError("Only photos can be looked at.")
         timeout = self.settings.detector_timeout
         try:
+            if self.settings.detector_sends_path(kind):
+                path, size = self.detection_file(item)
+                return detect.detect_path(url, path, size, kind, timeout=timeout)
             path = self.ensure_preview(item)  # upright, and readable even when HEIC
         except FileNotFoundError as exc:
             raise detect.DetectionError("The file is missing from the library folder.") from exc
+        except OSError as exc:
+            raise detect.DetectionError(f"Couldn't read the photo: {exc}") from exc
         return detect.detect(url, path, kind, long_side=self.settings.preview_size, timeout=timeout)
+
+    def detection_file(self, item: dict[str, Any]) -> tuple[Path, tuple[int, int]]:
+        """A file a local detection server can read for this photo, and its size: the
+        original when it's upright and in a common format, else the upright preview."""
+        original = self.original_path(item)
+        size = detect.as_is(original)
+        if size is not None:
+            return original, size
+        preview = self.ensure_preview(item)
+        with Image.open(preview) as im:
+            return preview, im.size
 
     def tag_faces(self, item: dict[str, Any]) -> int:
         """Find the faces in a photo and tag the ones nobody has marked yet as "Unknown".

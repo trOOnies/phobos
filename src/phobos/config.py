@@ -32,6 +32,9 @@ DEFAULT_CONFIG_PATH = Path("~/.config/phobos/config.yaml")
 
 # What a detection server can be asked to find (faces for now).
 DETECTOR_KINDS = ("faces",)
+# How a photo reaches a detection server: its pixels, or the path of a file it can read
+# (only for a server on this computer); auto: the path exactly when the server is local.
+DETECTOR_INPUTS = ("image", "path", "auto")
 
 
 def is_local_url(url: str) -> bool:
@@ -70,6 +73,8 @@ class Settings:
     # (see phobos.detect). Photos are sent to them, so keep them on this computer.
     detectors: dict[str, str] = field(default_factory=dict)
     detector_timeout: float = 60  # seconds per photo
+    # image | path | auto (see DETECTOR_INPUTS and phobos.detect)
+    detector_input: str = "image"
 
     def __post_init__(self) -> None:
         if not isinstance(self.detectors, dict):
@@ -78,6 +83,16 @@ class Settings:
         if unknown:
             raise ValueError(f"unknown detectors {sorted(unknown)}; known: {list(DETECTOR_KINDS)}")
         self.detectors = {k: str(v).strip() for k, v in self.detectors.items() if v}
+        if self.detector_input not in DETECTOR_INPUTS:
+            raise ValueError(f"detector_input must be one of {list(DETECTOR_INPUTS)}")
+        if self.detector_input == "path":
+            remote = [k for k, url in self.detectors.items() if not is_local_url(url)]
+            if remote:
+                raise ValueError(
+                    "detector_input: path only works with a detector on this computer "
+                    f"(localhost / 127.0.0.1), not the {', '.join(remote)} one; "
+                    "use image or auto instead"
+                )
         self.library_dir = Path(self.library_dir).expanduser().resolve()
         self.data_dir = Path(self.data_dir).expanduser().resolve()
         self.ffmpeg = self.ffmpeg or shutil.which("ffmpeg")
@@ -95,6 +110,13 @@ class Settings:
     def incoming_dir(self) -> Path:
         """Scratch space for browser uploads (same FS as data_dir)."""
         return self.data_dir / "incoming"
+
+    def detector_sends_path(self, kind: str) -> bool:
+        """Whether the ``kind`` detector gets a file path instead of the picture."""
+        url = self.detectors.get(kind, "")
+        if self.detector_input == "auto":
+            return is_local_url(url)
+        return self.detector_input == "path" and is_local_url(url)
 
     def ensure_dirs(self) -> None:
         for d in (self.library_dir, self.data_dir, self.cache_dir, self.incoming_dir):

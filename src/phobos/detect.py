@@ -21,6 +21,14 @@ Response
     with the box in pixels of the JPEG that was sent; ``{"x", "y", "w", "h"}`` (also
     pixels) works too. ``score`` (0-1) and ``label`` are optional.
 
+Request by path (``detector_input: path``, or ``auto`` with a local server)
+    For a server on this computer, Phobos can skip sending the picture: ``POST <url>``
+    with JSON ``{"kind": "faces", "path": "/abs/file.jpg", "width": W, "height": H}``.
+    The file is upright and in a common format (JPEG, PNG, WebP, BMP or GIF): the
+    original when it already is, else Phobos' cached upright preview (a WebP).
+    ``width`` and ``height`` are its size in pixels; the answer is the same as above,
+    with boxes in pixels of that file.
+
 What comes back to Phobos is a list of :class:`Detection` with the box as fractions
 (0-1) of the upright picture, the way face boxes are stored.
 """
@@ -94,6 +102,12 @@ def post(url: str, image: bytes, kind: str, timeout: float) -> Any:
     """Send one picture to the server and return its parsed JSON answer."""
     body, content_type = _multipart({"kind": kind}, image)
     return _send(url, body, content_type, kind, timeout)
+
+
+def post_path(url: str, path: Path, size: tuple[int, int], kind: str, timeout: float) -> Any:
+    """Tell a server on this computer which file to look at; returns its JSON answer."""
+    body = json.dumps({"kind": kind, "path": str(path), "width": size[0], "height": size[1]})
+    return _send(url, body.encode(), "application/json", kind, timeout)
 
 
 def _send(url: str, body: bytes, content_type: str, kind: str, timeout: float) -> Any:
@@ -173,3 +187,24 @@ def detect(url: str, path: Path, kind: str, *, long_side: int, timeout: float) -
     except OSError as exc:
         raise DetectionError(f"Couldn't read the photo: {exc}") from exc
     return parse(post(url, image, kind, timeout), size, kind)
+
+
+# Formats a detection server can be expected to read straight from disk.
+READABLE_FORMATS = {"JPEG", "PNG", "WEBP", "BMP", "GIF"}
+EXIF_ORIENTATION = 0x0112
+
+
+def as_is(path: Path) -> tuple[int, int] | None:
+    """The size of a picture a server can read as it is (common format, already upright),
+    or None when it needs converting first (HEIC, TIFF, a rotation in its EXIF...)."""
+    with Image.open(path) as im:
+        upright = im.getexif().get(EXIF_ORIENTATION, 1) in (0, 1)
+        return im.size if upright and im.format in READABLE_FORMATS else None
+
+
+def detect_path(
+    url: str, path: Path, size: tuple[int, int], kind: str, *, timeout: float
+) -> list[Detection]:
+    """What the server at ``url`` (on this computer) finds in the file at ``path``, an
+    upright picture of ``size`` pixels."""
+    return parse(post_path(url, path, size, kind, timeout), size, kind)

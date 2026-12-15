@@ -44,6 +44,12 @@ class FakeDetector:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.headers["Content-Type"] == "application/json":  # by path
+                    asked = json.loads(body)
+                    img = Image.open(asked["path"])
+                    assert img.size == (asked["width"], asked["height"])
+                    fake.requests.append({**asked, "format": img.format})
+                    return self.answer(fake.reply(img, asked["kind"]))
                 head = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode()
                 msg = BytesParser(policy=HTTP).parsebytes(head + body)
                 fields = {p.get_param("name", header="content-disposition"): p
@@ -376,3 +382,83 @@ def test_cropped_copy_keeps_unknown_faces(client: TestClient, photos):
     people = r.json()["media"]["people"]
     assert [p["name"] for p in people] == ["Unknown", "Unknown"]
     assert unknown(client)["faces"] == 4
+
+
+# ------------------------------------------------------------------ sending a path
+
+
+@pytest.fixture
+def path_client(no_ffmpeg: Settings, detector: FakeDetector):
+    from phobos.web.app import create_app
+
+    no_ffmpeg.detectors = {"faces": detector.url}
+    no_ffmpeg.detector_input = "path"
+    with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}) as c:
+        yield c
+
+
+def test_a_local_detector_can_get_the_path_instead(
+    path_client: TestClient, detector: FakeDetector, no_ffmpeg: Settings, src_dir: Path
+):
+    client = path_client
+    # An upright JPEG: the server reads the original itself.
+    plain = upload(client, make_image(src_dir / "plain.jpg"))
+    r = client.post(f"/api/media/{plain}/detect")
+    assert r.status_code == 200, r.text
+    assert r.json()["sent"] == "path"
+    [asked] = detector.requests
+    item = client.get(f"/api/media/{plain}").json()
+    assert asked == {
+        "kind": "faces", "path": str(no_ffmpeg.library_dir / item["rel_path"]),
+        "width": 64, "height": 48, "format": "JPEG",
+    }  # fmt: skip
+    assert [d["box"] for d in r.json()["items"]] == [
+        approx(frac(LEFT_FACE)), approx(frac(RIGHT_FACE)),
+    ]  # fmt: skip
+
+    # Stored sideways (EXIF rotation) or in a format servers can't read: the upright
+    # preview is sent instead, so the boxes still match the picture.
+    turned = upload(client, make_image(src_dir / "turned.jpg", orientation=6))
+    heic = upload(client, make_image(src_dir / "phone.heic"))
+    for mid in (turned, heic):
+        client.post(f"/api/media/{mid}/detect")
+    turned_req, heic_req = detector.requests[1:]
+    assert "/cache/previews/" in turned_req["path"]
+    assert (turned_req["width"], turned_req["height"], turned_req["format"]) == (48, 64, "WEBP")
+    assert (heic_req["width"], heic_req["height"], heic_req["format"]) == (64, 48, "WEBP")
+
+    # Finding faces works the same way.
+    job = find_faces(client, ids=[plain, turned])
+    assert (job["status"], job["faces"]) == ("done", 4)
+
+
+def test_path_input_needs_a_local_detector():
+    local = {"faces": "http://127.0.0.1:8010/detect"}
+    remote = {"faces": "https://faces.example.com/detect"}
+    assert Settings(detectors=local, detector_input="path").detector_sends_path("faces")
+    assert Settings(detectors={"faces": "http://[::1]:8/d"}, detector_input="path")
+    assert Settings(detectors={"faces": "http://localhost/d"}, detector_input="path")
+    with pytest.raises(ValueError, match="only works with a detector on this computer"):
+        Settings(detectors=remote, detector_input="path")
+    # auto: the path exactly when the detector is local.
+    assert Settings(detectors=local, detector_input="auto").detector_sends_path("faces")
+    assert not Settings(detectors=remote, detector_input="auto").detector_sends_path("faces")
+    assert not Settings(detectors=local).detector_sends_path("faces")  # image by default
+    with pytest.raises(ValueError, match="detector_input must be"):
+        Settings(detector_input="url")
+
+
+def test_auto_sends_the_image_to_a_remote_detector(
+    no_ffmpeg: Settings, detector: FakeDetector, src_dir: Path, monkeypatch
+):
+    from phobos import config
+    from phobos.web.app import create_app
+
+    # Pretend the fake server (really on 127.0.0.1) is somewhere else.
+    monkeypatch.setattr(config, "is_local_url", lambda url: False)
+    no_ffmpeg.detectors = {"faces": detector.url}
+    no_ffmpeg.detector_input = "auto"
+    with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}) as c:
+        mid = upload(c, make_image(src_dir / "a.jpg"))
+        assert c.post(f"/api/media/{mid}/detect").json()["sent"] == "image"
+    assert detector.requests[0]["type"] == "image/jpeg"

@@ -162,7 +162,17 @@ and `kind` (`faces`). It answers with JSON:
 ```
 
 Boxes are in pixels of the JPEG it was sent (`{"x", "y", "w", "h"}` works too); `score` and
-`label` are optional. `POST /api/media/<id>/detect?kind=faces` asks about one photo and
+`label` are optional.
+
+A server on your own computer can read the photo from disk instead, which saves encoding
+and sending it. Set `detector_input: path` (refused unless every detector is on `localhost`
+or `127.0.0.1`), or `auto` to send the path to a local server and the picture to any other.
+The server then gets JSON: `{"kind": "faces", "path": "/home/you/Phobos/2024/07/….jpg",
+"width": 4032, "height": 3024}`. The file is always upright and in a common format: the
+original when it already is, otherwise Phobos' cached preview (for HEIC, TIFF or photos
+stored sideways). The answer is the same, in pixels of that file. The server has to see
+the same paths, so a server in Docker needs the library and `data_dir` mounted at the
+same place. `POST /api/media/<id>/detect?kind=faces` asks about one photo and
 returns the boxes as fractions of the picture, without tagging anyone. See
 [`src/phobos/detect.py`](src/phobos/detect.py) for the details.
 
