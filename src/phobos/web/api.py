@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -24,9 +25,10 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import FileResponse, Response
+from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from phobos import __version__, analysis, repo
+from phobos import __version__, analysis, detect, repo
 from phobos.jobs import JobManager
 from phobos.library import EditError, Library
 from phobos.paths import browse_roots, list_folder, normalize_input_path, to_windows_path
@@ -147,6 +149,9 @@ def info(library: LibraryDep, conn: ConnDep) -> dict[str, Any]:
         "video_metadata": bool(s.ffprobe),
         "warnings": s.warnings(),
         "stats": repo.stats(conn),
+        # what the detection servers set up in the config can find (e.g. ["faces"])
+        "detectors": sorted(s.detectors),
+        "unknown_person_id": repo.unknown_person_id(conn),
     }
 
 
@@ -550,8 +555,10 @@ def get_person(person_id: int, conn: ConnDep) -> dict[str, Any]:
 def patch_person(person_id: int, body: PersonPatch, conn: ConnDep) -> dict[str, Any]:
     person = _require_person(conn, person_id)
     fields = body.model_dump(exclude_unset=True)
-    if person["is_self"] and any(k in fields and fields[k] != person[k] for k in ("name", "kind")):
-        raise HTTPException(409, "“You” is built in: only its photo can be changed.")
+    if (person["is_self"] or person["is_unknown"]) and any(
+        k in fields and fields[k] != person[k] for k in ("name", "kind")
+    ):
+        raise HTTPException(409, f"“{person['name']}” is built in: only its photo can be changed.")
     if "name" in fields and not repo.normalize_name(fields["name"] or ""):
         raise HTTPException(422, "name is required")
     if fields.get("cover_media_id") is not None:
@@ -570,8 +577,9 @@ def patch_person(person_id: int, body: PersonPatch, conn: ConnDep) -> dict[str, 
 
 @router.delete("/people/{person_id}", status_code=204)
 def delete_person(person_id: int, conn: ConnDep) -> Response:
-    if _require_person(conn, person_id)["is_self"]:
-        raise HTTPException(409, "“You” is built in and can't be removed.")
+    person = _require_person(conn, person_id)
+    if person["is_self"] or person["is_unknown"]:
+        raise HTTPException(409, f"“{person['name']}” is built in and can't be removed.")
     if not repo.delete_person(conn, person_id):
         raise HTTPException(404, "person not found")
     return Response(status_code=204)
@@ -607,6 +615,151 @@ def set_face(media_id: int, person_id: int, body: FaceIn, conn: ConnDep) -> dict
         raise HTTPException(422, "People and pets can only be tagged on photos.")
     repo.set_face(conn, media_id, person_id, body.face.model_dump())
     return serialize(_require_media(conn, media_id))
+
+
+# --------------------------------------------------------------------------- faces
+
+
+def _require_face(conn: sqlite3.Connection, face_id: int) -> dict[str, Any]:
+    face = repo.get_face(conn, face_id)
+    if face is None:
+        raise HTTPException(404, "face not found")
+    return face
+
+
+class FacePatch(BaseModel):
+    """Say who a face is (e.g. name an "Unknown" one), and/or move its box."""
+
+    person_id: int | None = None
+    face: FaceBox | None = None
+
+
+@router.patch("/faces/{face_id}")
+def patch_face(face_id: int, body: FacePatch, conn: ConnDep) -> dict[str, Any]:
+    """Returns the photo, with everyone in it."""
+    current = _require_face(conn, face_id)
+    if body.person_id is not None:
+        person = _require_person(conn, body.person_id)
+    try:
+        repo.update_face(
+            conn, face_id, person_id=body.person_id,
+            face=body.face.model_dump() if body.face else None,
+        )  # fmt: skip
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, f"{person['name']} is already tagged in this photo.") from exc
+    return serialize(_require_media(conn, current["media_id"]))
+
+
+@router.delete("/faces/{face_id}")
+def delete_face(face_id: int, conn: ConnDep) -> dict[str, Any]:
+    """Untag one face (for "Unknown": it isn't a face, or not one worth naming).
+    Returns the photo."""
+    face = _require_face(conn, face_id)
+    repo.delete_face(conn, face_id)
+    return serialize(_require_media(conn, face["media_id"]))
+
+
+@router.get("/faces/unknown")
+def unknown_faces(
+    conn: ConnDep,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> dict[str, Any]:
+    """Faces found in photos that nobody has named yet, newest photo first."""
+    total, rows = repo.unknown_faces(conn, offset=offset, limit=limit)
+    items = []
+    for r in rows:
+        f = r["face"]
+        v = f"{r['media']['sha256'][:12]}-{f['x']:.4f}-{f['y']:.4f}-{f['w']:.4f}-{f['h']:.4f}"
+        items.append({**r, "media": serialize(r["media"]),
+                      "thumb_url": f"/api/faces/{r['id']}/thumb?v={v}"})  # fmt: skip
+    return {"total": total, "offset": offset, "items": items}
+
+
+FACE_THUMB = 192  # px, the face's long side in the crop
+FACE_MARGIN = 0.35  # extra room around the face, as a share of its size
+
+
+@router.get("/faces/{face_id}/thumb")
+def face_thumb(face_id: int, conn: ConnDep, library: LibraryDep) -> Response:
+    """A small picture of just this face (with a little room around it)."""
+    face = _require_face(conn, face_id)
+    item = _require_media(conn, face["media_id"])
+    try:
+        with Image.open(library.ensure_preview(item)) as im:
+            img = im.convert("RGB")
+    except Exception as exc:
+        log.warning("face picture for %s failed: %s", face_id, exc)
+        return _placeholder("image")
+    f, (w, h) = face["face"], img.size
+    side = max(f["w"] * w, f["h"] * h) * (1 + 2 * FACE_MARGIN)
+    cx, cy = (f["x"] + f["w"] / 2) * w, (f["y"] + f["h"] / 2) * h
+    box = (max(0, round(cx - side / 2)), max(0, round(cy - side / 2)),
+           min(w, round(cx + side / 2)), min(h, round(cy + side / 2)))  # fmt: skip
+    crop = img.crop(box)
+    crop.thumbnail((FACE_THUMB, FACE_THUMB), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    crop.save(buf, "WEBP", quality=80)
+    # The URL carries the photo and the box, so a moved box gets a new picture.
+    return Response(buf.getvalue(), media_type="image/webp", headers=IMMUTABLE)
+
+
+@router.post("/media/{media_id}/detect")
+def detect_in_media(
+    media_id: int,
+    conn: ConnDep,
+    library: LibraryDep,
+    kind: Literal["faces"] = "faces",
+) -> dict[str, Any]:
+    """Send a photo to the detection server set up for ``kind`` and say what it found:
+    ``items`` with ``label``, ``score`` (0-1, or null) and ``box`` as {x, y, w, h}
+    fractions of the upright picture. Nothing is tagged."""
+    item = _require_media(conn, media_id)
+    if kind not in library.settings.detectors:
+        raise HTTPException(409, f"No {kind} detector is set up in the config.")
+    if item["kind"] != "image":
+        raise HTTPException(422, "Only photos can be looked at.")
+    try:
+        found = library.detect(item, kind)
+    except detect.DetectorUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except detect.DetectionError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"media_id": media_id, "kind": kind, "items": [d.as_dict() for d in found]}
+
+
+class FaceJobIn(BaseModel):
+    """Photos to find faces in: picked ones, or a whole album."""
+
+    ids: list[int] | None = Field(None, min_length=1, max_length=20000)
+    album_id: int | None = None
+    # look again at photos the detector has already seen
+    again: bool = False
+
+    @model_validator(mode="after")
+    def _one_source(self) -> FaceJobIn:
+        if (self.ids is None) == (self.album_id is None):
+            raise ValueError("give either ids or album_id")
+        return self
+
+
+@router.post("/jobs/faces", status_code=202)
+def start_face_job(
+    body: FaceJobIn, conn: ConnDep, jobs: JobsDep, library: LibraryDep
+) -> dict[str, Any]:
+    """Find the faces in some photos, in the background, and tag them as "Unknown"."""
+    if "faces" not in library.settings.detectors:
+        raise HTTPException(409, "No face detector is set up in the config.")
+    if body.album_id is not None:
+        album = _require_album(conn, body.album_id)
+        items = repo.photos_for_detection(conn, album_id=body.album_id)
+        label = f"Album “{album['name']}”"
+    else:
+        items = repo.photos_for_detection(conn, ids=body.ids or [])
+        label = f"{len(items)} photo{'s' * (len(items) != 1)}"
+    if not items:
+        raise HTTPException(422, "There are no photos to look at (videos are left out).")
+    return jobs.submit_faces(items, label, again=body.again).as_dict()
 
 
 # --------------------------------------------------------------------------- albums

@@ -418,9 +418,12 @@ def list_places(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 PERSON_KINDS = ("person", "animal")
 
 _PERSON_SELECT = """
-SELECT p.id, p.name, p.kind, p.is_self, p.created_at, p.cover_media_id,
-       (SELECT COUNT(*) FROM media_people mp JOIN media m ON m.id = mp.media_id
+SELECT p.id, p.name, p.kind, p.is_self, p.is_unknown, p.created_at, p.cover_media_id,
+       (SELECT COUNT(DISTINCT mp.media_id) FROM media_people mp JOIN media m ON m.id = mp.media_id
          WHERE mp.person_id = p.id AND m.deleted_at IS NULL) AS count,
+       -- several per photo only for "Unknown": the faces still to be named
+       (SELECT COUNT(*) FROM media_people mp JOIN media m ON m.id = mp.media_id
+         WHERE mp.person_id = p.id AND m.deleted_at IS NULL) AS faces,
        COALESCE(
          (SELECT m.id FROM media m JOIN media_people mp ON mp.media_id = m.id
            WHERE m.id = p.cover_media_id AND mp.person_id = p.id AND m.deleted_at IS NULL),
@@ -442,17 +445,25 @@ def _person(row: sqlite3.Row | None) -> dict[str, Any] | None:
         return None
     person = dict(row)
     person["is_self"] = bool(person["is_self"])
+    person["is_unknown"] = bool(person["is_unknown"])
     return person
 
 
 def list_people(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Everyone by name, with "You" first."""
-    rows = conn.execute(_PERSON_SELECT + " ORDER BY p.is_self DESC, p.name COLLATE NOCASE")
+    """Everyone by name, with "You" first and "Unknown" last."""
+    rows = conn.execute(
+        _PERSON_SELECT + " ORDER BY p.is_self DESC, p.is_unknown, p.name COLLATE NOCASE"
+    )
     return [_person(r) for r in rows]  # type: ignore[misc]
 
 
 def get_person(conn: sqlite3.Connection, person_id: int) -> dict[str, Any] | None:
     return _person(conn.execute(_PERSON_SELECT + " WHERE p.id = ?", (person_id,)).fetchone())
+
+
+def unknown_person_id(conn: sqlite3.Connection) -> int:
+    """The built-in "Unknown": faces a detector found that nobody has named yet."""
+    return conn.execute("SELECT id FROM people WHERE is_unknown = 1").fetchone()[0]
 
 
 def find_person(conn: sqlite3.Connection, name: str) -> dict[str, Any] | None:
@@ -483,30 +494,38 @@ def update_person(conn: sqlite3.Connection, person_id: int, **fields: Any) -> bo
 
 
 def delete_person(conn: sqlite3.Connection, person_id: int) -> bool:
-    """Forget a person or pet; their photos and videos stay. The built-in "You" stays too."""
-    return (
-        conn.execute("DELETE FROM people WHERE id = ? AND NOT is_self", (person_id,)).rowcount > 0
+    """Forget a person or pet; their photos and videos stay. The built-in "You" and
+    "Unknown" stay too."""
+    cur = conn.execute(
+        "DELETE FROM people WHERE id = ? AND NOT is_self AND NOT is_unknown", (person_id,)
     )
+    return cur.rowcount > 0
 
 
 FACE_KEYS = ("x", "y", "w", "h")
 
 
+def _face_row(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    d["face"] = {k: d.pop(f"face_{k}") for k in FACE_KEYS}
+    if "unknown" in d:
+        d["unknown"] = bool(d["unknown"])
+    return d
+
+
 def media_people(conn: sqlite3.Connection, media_id: int) -> list[dict[str, Any]]:
     """Who is in a photo, each with ``face``: where it is, as {x, y, w, h} fractions of
-    the upright picture."""
+    the upright picture, and ``face_id``. "Unknown" can be there several times (once per
+    face not named yet), after everyone else."""
     rows = conn.execute(
-        "SELECT p.id, p.name, p.kind, mp.face_x, mp.face_y, mp.face_w, mp.face_h "
+        "SELECT p.id, p.name, p.kind, mp.id AS face_id, mp.unknown, mp.score, "
+        "mp.face_x, mp.face_y, mp.face_w, mp.face_h "
         "FROM people p JOIN media_people mp ON mp.person_id = p.id "
-        "WHERE mp.media_id = ? ORDER BY p.is_self DESC, p.name COLLATE NOCASE",
+        "WHERE mp.media_id = ? "
+        "ORDER BY p.is_self DESC, mp.unknown, p.name COLLATE NOCASE, mp.face_x",
         (media_id,),
     )
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["face"] = {k: d.pop(f"face_{k}") for k in FACE_KEYS}
-        out.append(d)
-    return out
+    return [_face_row(r) for r in rows]
 
 
 def set_face(
@@ -516,23 +535,169 @@ def set_face(
     face: dict[str, float],
     *,
     tagged_at: str | None = None,
-) -> None:
+    score: float | None = None,
+) -> int:
     """Tag someone in a photo by where their face is, or move their box (which keeps
-    when they were tagged: ``tagged_at``, now by default)."""
-    conn.execute(
+    when they were tagged: ``tagged_at``, now by default). "Unknown" isn't moved but
+    gets one more face each time. Returns the face's id."""
+    return conn.execute(
         "INSERT INTO media_people "
-        "(media_id, person_id, face_x, face_y, face_w, face_h, tagged_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (media_id, person_id) DO UPDATE SET "
+        "(media_id, person_id, face_x, face_y, face_w, face_h, tagged_at, unknown, score) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT is_unknown FROM people WHERE id = ?), ?) "
+        "ON CONFLICT (media_id, person_id) WHERE unknown = 0 DO UPDATE SET "
         "face_x = excluded.face_x, face_y = excluded.face_y, "
-        "face_w = excluded.face_w, face_h = excluded.face_h",
+        "face_w = excluded.face_w, face_h = excluded.face_h "
+        "RETURNING id",
         # To the microsecond: several tags a second still keep their order.
         (
             media_id,
             person_id,
             *(face[k] for k in FACE_KEYS),
-            tagged_at or datetime.now().isoformat(timespec="microseconds"),
+            tagged_at or now_precise(),
+            person_id,
+            score,
         ),
+    ).fetchone()[0]
+
+
+def now_precise() -> str:
+    return datetime.now().isoformat(timespec="microseconds")
+
+
+def get_face(conn: sqlite3.Connection, face_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT id, media_id, person_id, unknown, score, face_x, face_y, face_w, face_h "
+        "FROM media_people WHERE id = ?",
+        (face_id,),
+    ).fetchone()
+    return _face_row(row) if row else None
+
+
+def update_face(
+    conn: sqlite3.Connection,
+    face_id: int,
+    *,
+    person_id: int | None = None,
+    face: dict[str, float] | None = None,
+) -> bool:
+    """Move a face's box, or say who it is (an "Unknown" face named, or a face that was
+    someone else). Raises ``sqlite3.IntegrityError`` when that person already has a box
+    in the photo."""
+    current = get_face(conn, face_id)
+    if current is None:
+        return False
+    sets: dict[str, Any] = {}
+    if face is not None:
+        sets.update({f"face_{k}": face[k] for k in FACE_KEYS})
+    if person_id is not None and person_id != current["person_id"]:
+        sets["person_id"] = person_id
+        sets["unknown"] = conn.execute(
+            "SELECT is_unknown FROM people WHERE id = ?", (person_id,)
+        ).fetchone()[0]
+        sets["tagged_at"] = now_precise()  # named now: their newest photo
+    if sets:
+        cols = ", ".join(f"{k} = ?" for k in sets)
+        conn.execute(f"UPDATE media_people SET {cols} WHERE id = ?", [*sets.values(), face_id])
+    return True
+
+
+def delete_face(conn: sqlite3.Connection, face_id: int) -> bool:
+    return conn.execute("DELETE FROM media_people WHERE id = ?", (face_id,)).rowcount > 0
+
+
+def unknown_faces(
+    conn: sqlite3.Connection, *, offset: int = 0, limit: int = 200
+) -> tuple[int, list[dict[str, Any]]]:
+    """Faces still to be named (not in trashed photos), newest photo first, each with
+    its photo as ``media``."""
+    where = (
+        "FROM media_people mp JOIN media m ON m.id = mp.media_id "
+        "WHERE mp.unknown = 1 AND m.deleted_at IS NULL"
     )
+    total = conn.execute(f"SELECT COUNT(*) {where}").fetchone()[0]
+    rows = conn.execute(
+        f"SELECT mp.id AS face_id, mp.score, mp.face_x, mp.face_y, mp.face_w, mp.face_h, "
+        f"{_M_COLUMNS} {where} ORDER BY m.taken_at DESC, m.id DESC, mp.face_x LIMIT ? OFFSET ?",
+        (limit, offset),
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = _row(r)
+        assert d is not None
+        face = {k: d.pop(f"face_{k}") for k in FACE_KEYS}
+        face_id, score = d.pop("face_id"), d.pop("score")
+        out.append({"id": face_id, "score": score, "face": face, "media": d})
+    return total, out
+
+
+def overlap(a: dict[str, float], b: dict[str, float]) -> float:
+    """Intersection over union of two boxes (0: apart, 1: the same box)."""
+    x1, y1 = max(a["x"], b["x"]), max(a["y"], b["y"])
+    x2 = min(a["x"] + a["w"], b["x"] + b["w"])
+    y2 = min(a["y"] + a["h"], b["y"] + b["h"])
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    union = a["w"] * a["h"] + b["w"] * b["h"] - inter
+    return inter / union if union > 0 else 0.0
+
+
+# A found face this close to a box already in the photo is that face (tagged by hand,
+# or found before): it isn't added again.
+SAME_FACE = 0.4
+
+
+def add_found_faces(
+    conn: sqlite3.Connection,
+    item: dict[str, Any],
+    faces: Sequence[tuple[dict[str, float], float | None]],
+) -> int:
+    """Tag the faces a detector found in a photo (box, score) as "Unknown", leaving out
+    the ones already marked, and remember the photo was looked at. Returns how many
+    were added."""
+    unknown = unknown_person_id(conn)
+    with transaction(conn):
+        boxes = [p["face"] for p in media_people(conn, item["id"])]
+        added = 0
+        for box, score in faces:
+            if any(overlap(box, b) >= SAME_FACE for b in boxes):
+                continue
+            set_face(conn, item["id"], unknown, box, score=score)
+            boxes.append(box)
+            added += 1
+        conn.execute(
+            "INSERT INTO face_scans (media_id, sha256, faces, scanned_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (media_id) DO UPDATE SET sha256 = excluded.sha256, "
+            "faces = excluded.faces, scanned_at = excluded.scanned_at",
+            (item["id"], item["sha256"], len(faces), now_iso()),
+        )
+    return added
+
+
+def face_scanned(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
+    """Whether this photo (as it is now) was already sent to the face detector."""
+    row = conn.execute(
+        "SELECT 1 FROM face_scans WHERE media_id = ? AND sha256 = ?",
+        (item["id"], item["sha256"]),
+    ).fetchone()
+    return row is not None
+
+
+def photos_for_detection(
+    conn: sqlite3.Connection, *, ids: Sequence[int] = (), album_id: int | None = None
+) -> list[dict[str, Any]]:
+    """The photos (not videos or trashed items) among ``ids`` or in an album, oldest first."""
+    if album_id is not None:
+        sql = (
+            f"SELECT {_M_COLUMNS} FROM media m JOIN album_media am ON am.media_id = m.id "
+            "WHERE am.album_id = ?"
+        )
+        params: list[Any] = [album_id]
+    else:
+        if not ids:
+            return []
+        sql = f"SELECT {_M_COLUMNS} FROM media m WHERE m.id IN ({_in(ids)})"
+        params = list(ids)
+    sql += " AND m.kind = 'image' AND m.deleted_at IS NULL ORDER BY m.taken_at, m.id"
+    return [_row(r) for r in conn.execute(sql, params)]  # type: ignore[misc]
 
 
 @dataclass(frozen=True)
@@ -791,13 +956,16 @@ def copy_media_details(
     picture of ``size`` pixels) and ``crop`` (the box the copy was then cut from);
     someone whose face was cropped out isn't tagged in the copy."""
     box = crop or (0.0, 0.0, 1.0, 1.0)
-    people = media_people(conn, src_id)
-    # The copy keeps when each of them was tagged, so it stays their first photo.
-    tagged_at = dict(
-        conn.execute(
-            "SELECT person_id, tagged_at FROM media_people WHERE media_id = ?", (src_id,)
-        ).fetchall()
-    )
+    # Every face, "Unknown" ones too. The copy keeps when each was tagged, so it stays
+    # their first photo.
+    people = [
+        _face_row(r)
+        for r in conn.execute(
+            "SELECT person_id, tagged_at, score, face_x, face_y, face_w, face_h "
+            "FROM media_people WHERE media_id = ? ORDER BY id",
+            (src_id,),
+        )
+    ]
     copied = (
         "taken_at, taken_at_source, description, favorite, camera_make, camera_model, "
         "latitude, longitude, city, region, country, place_source"
@@ -815,7 +983,9 @@ def copy_media_details(
         for p in people:
             moved = turn.face(p["face"], size) if turn and not turn.identity else p["face"]
             if face := crop_face(moved, box):
-                set_face(conn, dst_id, p["id"], face, tagged_at=tagged_at.get(p["id"]))
+                set_face(
+                    conn, dst_id, p["person_id"], face, tagged_at=p["tagged_at"], score=p["score"]
+                )
         conn.execute(
             "INSERT OR IGNORE INTO album_media (album_id, media_id, added_at) "
             "SELECT album_id, ?, ? FROM album_media WHERE media_id = ?",
@@ -1020,10 +1190,10 @@ def metrics(conn: sqlite3.Connection) -> dict[str, Any]:
     ).fetchone()[0]
     totals["albums"] = conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0]
     totals["tags"] = conn.execute("SELECT COUNT(*) FROM tags").fetchone()[0]
-    # The built-in "You" counts once it's tagged in something.
+    # The built-in "You" counts once it's tagged in something; "Unknown" never does.
     totals["people"] = conn.execute(
-        "SELECT COUNT(*) FROM people p WHERE NOT p.is_self "
-        "OR EXISTS (SELECT 1 FROM media_people mp WHERE mp.person_id = p.id)"
+        "SELECT COUNT(*) FROM people p WHERE NOT p.is_unknown AND (NOT p.is_self "
+        "OR EXISTS (SELECT 1 FROM media_people mp WHERE mp.person_id = p.id))"
     ).fetchone()[0]
     totals["with_people"] = conn.execute(
         "SELECT COUNT(DISTINCT mp.media_id) FROM media_people mp "

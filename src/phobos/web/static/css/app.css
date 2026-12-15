@@ -821,3 +821,52 @@ body.closed { background: radial-gradient(ellipse at 50% 30%, #2a1424, #0b0910 7
 .face-hint small { color: #a39aa1; }
 .viewer-info .tag-face { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
 .viewer-info .tag-face svg { width: 16px; height: 16px; }
+
+/* ------------------------------------------------------------------ finding faces */
+
+/* Faces found but not named yet: dashed, until someone says who it is. */
+.face[data-unknown="true"] { border-style: dashed; }
+.viewer-info .chip .chip-name { display: inline-flex; align-items: center; gap: 4px; padding: 0;
+  color: #f3a9d1; font: inherit; }
+@media (hover: hover) { .viewer-info .chip .chip-name:hover { text-decoration: underline; } }
+.viewer-info .people-field .row { gap: 4px 16px; }
+
+/* Progress of a face-finding job, in its toast */
+.task-toast { display: grid; gap: 2px; min-width: min(320px, 70vw); }
+.task-toast .progress { --moon: 10px; }
+
+/* People page: the faces to name */
+.unknown-banner { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; padding: 10px 16px 10px 10px;
+  border: 1px dashed var(--accent); border-radius: var(--radius); background: var(--accent-soft);
+  color: inherit; text-decoration: none; }
+.unknown-banner .cover { display: grid; place-items: center; flex: none; width: 56px; height: 56px;
+  border-radius: 50%; overflow: hidden; background: var(--tile-bg); color: var(--muted); }
+.unknown-banner .cover img { width: 100%; height: 100%; object-fit: cover; }
+.unknown-banner .cover svg { width: 26px; height: 26px; }
+.unknown-banner > span { display: grid; flex: 1; }
+.unknown-banner small { color: var(--muted); }
+.unknown-banner > svg { width: 20px; height: 20px; color: var(--accent); }
+
+/* Unknown's page: one card per face */
+.faces-to-name { margin-bottom: 22px; }
+.faces-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
+.faces-head h2 { font-size: 1.05rem; }
+.faces-head .meta { color: var(--muted); }
+.faces-head p { flex-basis: 100%; margin: 0; font-size: .88rem; }
+.face-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px;
+  margin-bottom: 10px; }
+.face-card { position: relative; aspect-ratio: 1; }
+.face-pick { display: block; width: 100%; height: 100%; padding: 0; overflow: hidden; border: 3px solid transparent;
+  border-radius: 50%; background: var(--tile-bg); cursor: pointer; }
+.face-pick img { width: 100%; height: 100%; object-fit: cover; }
+@media (hover: hover) { .face-pick:hover { border-color: var(--accent); } }
+.face-open, .face-dismiss { position: absolute; top: 0; display: grid; place-items: center; width: 26px; height: 26px;
+  padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--muted);
+  cursor: pointer; opacity: 0; transition: opacity .12s; }
+.face-open { left: 0; }
+.face-dismiss { right: 0; }
+.face-open svg, .face-dismiss svg { width: 14px; height: 14px; }
+.face-card:hover :is(.face-open, .face-dismiss), .face-card:focus-within :is(.face-open, .face-dismiss) { opacity: 1; }
+@media (hover: none) { .face-open, .face-dismiss { opacity: 1; } }
+@media (hover: hover) { .face-dismiss:hover { color: var(--danger); border-color: var(--danger); }
+  .face-open:hover { color: var(--accent); border-color: var(--accent); } }

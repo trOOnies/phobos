@@ -25,7 +25,7 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
-from phobos import analysis, db, places, repo, thumbs
+from phobos import analysis, db, detect, places, repo, thumbs
 from phobos.config import Settings
 from phobos.metadata import extract_metadata, local_tz
 from phobos.paths import iter_media_files, library_rel_path, media_kind, mime_type
@@ -373,6 +373,32 @@ class Library:
         with self.conn() as conn:
             remaining = repo.count_pending_analysis(conn, analysis.VERSION)
         return {"analyzed": done, "remaining": remaining}
+
+    # ------------------------------------------------------------------ detection
+
+    def detect(self, item: dict[str, Any], kind: str = "faces") -> list[detect.Detection]:
+        """Ask the detection server set up for ``kind`` what is in a photo, and where.
+        Raises :class:`detect.DetectionError` (shown to the user as is)."""
+        url = self.settings.detectors.get(kind)
+        if not url:
+            raise detect.DetectionError(
+                f"No {kind} detector is set up: add detectors: {{{kind}: <url>}} to the config."
+            )
+        if item["kind"] != "image":
+            raise detect.DetectionError("Only photos can be looked at.")
+        timeout = self.settings.detector_timeout
+        try:
+            path = self.ensure_preview(item)  # upright, and readable even when HEIC
+        except FileNotFoundError as exc:
+            raise detect.DetectionError("The file is missing from the library folder.") from exc
+        return detect.detect(url, path, kind, long_side=self.settings.preview_size, timeout=timeout)
+
+    def tag_faces(self, item: dict[str, Any]) -> int:
+        """Find the faces in a photo and tag the ones nobody has marked yet as "Unknown".
+        Returns how many were added."""
+        found = self.detect(item, "faces")
+        with self.conn() as conn:
+            return repo.add_found_faces(conn, item, [(d.box, d.score) for d in found])
 
     # ------------------------------------------------------------------ editing
 

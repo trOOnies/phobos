@@ -206,6 +206,51 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX freed_reason ON freed (reason);
     """,
+    # 12 - face detection. A built-in "Unknown" holds the faces a detection server found
+    # that nobody has named yet; a photo can have several of them, so every face gets an
+    # id and only named people are limited to one box per photo (``unknown`` mirrors
+    # people.is_unknown for that index). ``score`` is the detector's confidence (NULL for
+    # boxes drawn by hand). ``face_scans`` remembers which photos (by content) were
+    # already sent to the detector. Someone already called "Unknown" becomes the built-in.
+    """
+    ALTER TABLE people ADD COLUMN is_unknown INTEGER NOT NULL DEFAULT 0;
+    UPDATE people SET is_unknown = 1, name = 'Unknown'
+        WHERE name = 'Unknown' COLLATE NOCASE AND NOT is_self;
+    INSERT INTO people (name, kind, is_unknown, created_at)
+        SELECT 'Unknown', 'person', 1, strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')
+        WHERE NOT EXISTS (SELECT 1 FROM people WHERE is_unknown = 1);
+    CREATE UNIQUE INDEX people_unknown ON people (is_unknown) WHERE is_unknown = 1;
+
+    CREATE TABLE media_people_new (
+        id        INTEGER PRIMARY KEY,
+        media_id  INTEGER NOT NULL REFERENCES media (id) ON DELETE CASCADE,
+        person_id INTEGER NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+        face_x    REAL NOT NULL,
+        face_y    REAL NOT NULL,
+        face_w    REAL NOT NULL CHECK (face_w > 0),
+        face_h    REAL NOT NULL CHECK (face_h > 0),
+        tagged_at TEXT,
+        unknown   INTEGER NOT NULL DEFAULT 0,
+        score     REAL
+    );
+    INSERT INTO media_people_new
+        (media_id, person_id, face_x, face_y, face_w, face_h, tagged_at, unknown)
+        SELECT mp.media_id, mp.person_id, mp.face_x, mp.face_y, mp.face_w, mp.face_h,
+               mp.tagged_at, p.is_unknown
+        FROM media_people mp JOIN people p ON p.id = mp.person_id ORDER BY mp.rowid;
+    DROP TABLE media_people;
+    ALTER TABLE media_people_new RENAME TO media_people;
+    CREATE INDEX media_people_person ON media_people (person_id);
+    CREATE INDEX media_people_media ON media_people (media_id);
+    CREATE UNIQUE INDEX media_people_once ON media_people (media_id, person_id) WHERE unknown = 0;
+
+    CREATE TABLE face_scans (
+        media_id   INTEGER PRIMARY KEY REFERENCES media (id) ON DELETE CASCADE,
+        sha256     TEXT NOT NULL,
+        faces      INTEGER NOT NULL,
+        scanned_at TEXT NOT NULL
+    );
+    """,
 ]
 
 

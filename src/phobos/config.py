@@ -18,15 +18,31 @@ Two directories matter:
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import shutil
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
 DEFAULT_CONFIG_PATH = Path("~/.config/phobos/config.yaml")
+
+# What a detection server can be asked to find (faces for now).
+DETECTOR_KINDS = ("faces",)
+
+
+def is_local_url(url: str) -> bool:
+    """Whether a server address is on this computer (localhost or a loopback IP)."""
+    host = (urlsplit(url).hostname or "").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _xdg_data_home() -> Path:
@@ -50,8 +66,18 @@ class Settings:
     import_workers: int = 4
     # Extra Host header values to accept (e.g. a LAN IP if you bind to 0.0.0.0).
     allowed_hosts: list[str] = field(default_factory=list)
+    # Detection servers by what they find, e.g. {"faces": "http://127.0.0.1:8010/detect"}
+    # (see phobos.detect). Photos are sent to them, so keep them on this computer.
+    detectors: dict[str, str] = field(default_factory=dict)
+    detector_timeout: float = 60  # seconds per photo
 
     def __post_init__(self) -> None:
+        if not isinstance(self.detectors, dict):
+            raise ValueError("detectors must be a mapping, e.g. {faces: http://...}")
+        unknown = set(self.detectors) - set(DETECTOR_KINDS)
+        if unknown:
+            raise ValueError(f"unknown detectors {sorted(unknown)}; known: {list(DETECTOR_KINDS)}")
+        self.detectors = {k: str(v).strip() for k, v in self.detectors.items() if v}
         self.library_dir = Path(self.library_dir).expanduser().resolve()
         self.data_dir = Path(self.data_dir).expanduser().resolve()
         self.ffmpeg = self.ffmpeg or shutil.which("ffmpeg")
@@ -91,6 +117,12 @@ class Settings:
                 "ffmpeg/ffprobe not found: videos will import, but without thumbnails "
                 "and with limited metadata. Install with: sudo apt install ffmpeg"
             )
+        for kind, url in self.detectors.items():
+            if not is_local_url(url):
+                out.append(
+                    f"the {kind} detector {url} is not on this computer: photos sent to it "
+                    "for detection leave your machine."
+                )
         return out
 
 

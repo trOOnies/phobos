@@ -33,6 +33,11 @@ def tag(client: TestClient, media_id: int, person_id: int, face: dict | None = N
     return client.put(f"/api/media/{media_id}/people/{person_id}", json={"face": face or FACE})
 
 
+def who(people: list[dict]) -> list[dict]:
+    """Who is in a photo and where, without the face ids."""
+    return [{k: p[k] for k in ("id", "name", "kind", "face")} for p in people]
+
+
 def ids_of(client: TestClient, **params) -> list[int]:
     r = client.get("/api/media", params=params)
     assert r.status_code == 200, r.text
@@ -186,7 +191,10 @@ def test_migration_adds_places_to_an_existing_library(tmp_path: Path):
     db.migrate(conn)
     row = conn.execute("SELECT country, place_source FROM media").fetchone()
     assert tuple(row) == (None, None)  # filled in by Library.fill_places at startup
-    assert [tuple(r) for r in conn.execute("SELECT name, is_self FROM people")] == [("You", 1)]
+    assert [tuple(r) for r in conn.execute("SELECT name, is_self FROM people")] == [
+        ("You", 1),
+        ("Unknown", 0),
+    ]
     conn.close()
 
 
@@ -203,7 +211,10 @@ def test_migration_turns_an_existing_you_into_the_built_in_one(tmp_path: Path):
     )
     db.migrate(conn)
     rows = [
-        tuple(r) for r in conn.execute("SELECT id, name, kind, is_self FROM people ORDER BY id")
+        tuple(r)
+        for r in conn.execute(
+            "SELECT id, name, kind, is_self FROM people WHERE NOT is_unknown ORDER BY id"
+        )
     ]
     assert rows == [(1, "You", "person", 1), (2, "Rex", "animal", 0)]
     conn.close()
@@ -237,7 +248,7 @@ def test_migration_drops_tags_without_a_face_box(tmp_path: Path):
     db.migrate(conn)
     rows = [tuple(r) for r in conn.execute("SELECT * FROM media_people")]
     # Older tags didn't record when they were made: the import time stands in.
-    assert rows == [(1, rex, 0.1, 0.2, 0.3, 0.4, "2020")]
+    assert rows == [(1, 1, rex, 0.1, 0.2, 0.3, 0.4, "2020", 0, None)]
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO media_people (media_id, person_id) VALUES (2, ?)", (rex,))
     conn.close()
@@ -262,7 +273,12 @@ def test_people_crud(client: TestClient):
     assert client.post("/api/people", json={"name": "   "}).status_code == 422
     assert client.post("/api/people", json={"name": "Tom", "kind": "robot"}).status_code == 422
 
-    assert [p["name"] for p in client.get("/api/people").json()] == ["You", "Grandma Rosa", "Rex"]
+    assert [p["name"] for p in client.get("/api/people").json()] == [
+        "You",
+        "Grandma Rosa",
+        "Rex",
+        "Unknown",
+    ]
     r = client.patch(f"/api/people/{rex['id']}", json={"name": "Rex the dog"})
     assert r.json()["name"] == "Rex the dog"
     r = client.patch(f"/api/people/{rex['id']}", json={"name": "GRANDMA ROSA"})
@@ -279,7 +295,7 @@ def test_you_is_built_in(client: TestClient, located):
     people = client.get("/api/people").json()
     you = people[0]
     assert (you["name"], you["kind"], you["is_self"], you["count"]) == ("You", "person", True, 0)
-    assert len(people) == 1
+    assert [p["name"] for p in people] == ["You", "Unknown"]
     pid = you["id"]
     # It can't be removed, renamed or turned into an animal, and the name is taken.
     assert client.delete(f"/api/people/{pid}").status_code == 409
@@ -320,7 +336,7 @@ def test_tagging_people_in_photos(client: TestClient, located):
     assert client.put(f"/api/media/{both}/people/{rex}", json={}).status_code == 422
 
     item = client.get(f"/api/media/{both}").json()
-    assert item["people"] == [
+    assert who(item["people"]) == [
         {"id": rex, "name": "Rex", "kind": "animal", "face": FACE},
         {"id": rosa, "name": "Rosa", "kind": "person", "face": FACE},
     ]
@@ -403,7 +419,7 @@ def test_tagging_a_face(client: TestClient, located):
     # Marking a face tags someone who wasn't in the photo yet.
     r = tag(client, mid, rosa)
     assert r.status_code == 200, r.text
-    assert r.json()["people"] == [{"id": rosa, "name": "Rosa", "kind": "person", "face": FACE}]
+    assert who(r.json()["people"]) == [{"id": rosa, "name": "Rosa", "kind": "person", "face": FACE}]
     assert ids_of(client, person=rosa) == [mid]
 
     # Moving it.

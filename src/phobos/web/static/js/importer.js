@@ -174,7 +174,8 @@ export function renderImport(container, { onDispose }) {
   };
   const poll = async () => {
     try {
-      jobs = await api.get("/api/jobs");
+      // Finding faces is a job too, but it shows its own progress (see facefinder.js).
+      jobs = (await api.get("/api/jobs")).filter((j) => j.kind !== "faces");
       renderJobs(jobsBox, jobs.filter((j) => !j.finished_at));
       const active = new Set(jobs.filter((j) => !j.finished_at).map((j) => j.id));
       let finished = false;

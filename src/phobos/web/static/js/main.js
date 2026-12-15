@@ -8,6 +8,7 @@
 
 import { api } from "./api.js";
 import { exitApp } from "./exit.js";
+import { canFindFaces, facesToName, findFaces, loadDetectors, resumeFaceJobs } from "./facefinder.js";
 import { MediaGrid } from "./grid.js";
 import { filesFromDrop, renderImport, uploader } from "./importer.js";
 import { renderMetrics } from "./metrics.js";
@@ -296,13 +297,17 @@ async function albumView(albumId, search) {
       try { await api.del(`/api/albums/${albumId}`); location.hash = "#/albums"; } catch (err) { toastError(err); }
     },
   });
+  const faces = canFindFaces() && album.count ? button("Find faces", {
+    icon: "face", title: "Find the faces in this album's photos and tag them Unknown, to name them later",
+    onclick: () => findFaces({ album_id: albumId }).catch(toastError),
+  }) : null;
   await libraryView({
     title: album.name, filter: { album: albumId, ...search }, ctx: "album",
     head: [back], afterTitle: fav,
     empty: emptyState("album", "This album is empty. Select photos in the library and choose “Add to album”."),
     extra: h("div", {},
       album.description ? h("p.album-desc", { text: album.description }) : null,
-      h("div.row", { style: "margin-bottom:14px" }, rename, describe, del)),
+      h("div.row", { style: "margin-bottom:14px" }, rename, describe, faces, del)),
   });
   current.album = album;
 }
@@ -360,6 +365,7 @@ function yearRange(a) {
 
 async function personView(personId, search) {
   const person = await api.get(`/api/people/${personId}`);
+  if (person.is_unknown) return unknownView(person, search);
   const back = h("a.icon-btn", { href: "#/people", "aria-label": "Everyone", title: "Everyone" }, icon("left"));
   const kind = h("span.kind-pill", {}, icon(kindIcon(person.kind)), h("span", { text: person.is_self ? "That's you" : kindLabel(person.kind) }));
   const edit = button("Edit", {
@@ -408,6 +414,26 @@ async function personView(personId, search) {
       : emptyState(kindIcon(person.kind), `No photos of ${person.name} yet. Open a photo and press T to draw a box around their face.`),
     // "You" is built in: it can't be renamed or removed (but its photo can change).
     extra: h("div.row", { style: "margin-bottom:14px" }, kind, cover, person.is_self ? null : edit, person.is_self ? null : del),
+  });
+  current.person = person;
+}
+
+/**
+ * The built-in "Unknown": faces found in photos that nobody has named yet. They're listed
+ * one by one first ("Faces to name"), then the photos they're in.
+ */
+async function unknownView(person, search) {
+  const back = h("a.icon-btn", { href: "#/people", "aria-label": "Everyone", title: "Everyone" }, icon("left"));
+  const kind = h("span.kind-pill", {}, icon("face"), h("span", { text: "Person or pet, not named yet" }));
+  const searching = search.q || search.tag || search.country || search.city;
+  const how = canFindFaces()
+    ? "Select photos (or open an album) and choose “Find faces”: the faces found wait here for you to name them."
+    : "Faces found by a face detector wait here to be named. Set one up in the config (detectors: faces) to use it.";
+  await libraryView({
+    title: "Unknown", filter: { person: person.id, ...search }, ctx: "person", places: true,
+    head: [back],
+    empty: searching ? emptyState("search", "No matches.") : emptyState("face", `No faces to name. ${how}`),
+    extra: h("div", {}, h("div.row", { style: "margin-bottom:14px" }, kind), facesToName()),
   });
   current.person = person;
 }
@@ -533,9 +559,16 @@ function gridActions(grid, sel) {
       render(); // filters and the place menu change
     }),
   );
+  const photos = items.filter((i) => i.kind === "image").map((i) => i.id);
+  if (canFindFaces() && photos.length) {
+    actions.push(action("Find faces", { icon: "face", title: "Find the faces in these photos and tag them Unknown, to name them later" }, async () => {
+      await findFaces({ ids: photos });
+      grid.clearSelection();
+    }));
+  }
   if (current.ctx === "person" && current.person) {
     const person = current.person;
-    if (sel.length === 1) {
+    if (sel.length === 1 && !person.is_unknown) {
       actions.push(action("Use as photo", { icon: "image", title: `Show this on ${person.name}'s card` }, async () => {
         await api.patch(`/api/people/${person.id}`, { cover_media_id: sel[0] });
         invalidatePeople();
@@ -543,9 +576,14 @@ function gridActions(grid, sel) {
         grid.clearSelection();
       }));
     }
-    actions.push(action(`Not ${person.name}`, { icon: "close", title: `${person.name} isn't in these` }, async () => {
+    const [label, title] = person.is_unknown
+      ? ["Untag unknown faces", "Untag the faces still to be named in these photos"]
+      : [`Not ${person.name}`, `${person.name} isn't in these`];
+    actions.push(action(label, { icon: "close", title }, async () => {
       await api.action(sel, "remove_person", { person_id: person.id });
+      invalidatePeople();
       grid.remove(sel);
+      if (person.is_unknown) render(); // the faces to name change too
     }));
   }
   if (current.ctx === "album" && current.album) {
@@ -728,6 +766,10 @@ listen(window, "phobos:library-changed", () => {
   if (["library", "photos", "videos", "favorites"].includes(parseRoute().name) && !current.grid?.selecting) render();
 });
 listen(window, "hashchange", render);
+// A face-finding job finished: People and Unknown's page show what it found.
+listen(window, "phobos:faces-found", () => {
+  if (parseRoute().name === "people" && !current.grid?.selecting) render();
+});
 // Other modules (e.g. the duplicates list) open items in the viewer with a grid-like list.
 listen(window, "phobos:view", (e) => viewer.open(e.detail.grid, e.detail.index));
 
@@ -735,4 +777,8 @@ listen(document.getElementById("exit-btn"), "click", () => exitApp(() => {
   dispose(); // stops the current view's timers (e.g. import progress polling)
   app.abort();
 }));
-render();
+// The actions offered depend on whether a face detector is set up.
+loadDetectors().finally(() => {
+  render();
+  resumeFaceJobs();
+});

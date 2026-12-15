@@ -1,10 +1,11 @@
-"""Background jobs (folder imports and library rescans).
+"""Background jobs (folder imports, library rescans and finding faces).
 
 Jobs run one at a time on a dedicated thread; each job fans files out to a
 small worker pool (hashing, metadata and thumbnails are I/O- and C-bound, so
 threads parallelise well). Live progress lives in memory; every run is also
 written to the ``imports`` table (folder, counts, outcome, and the duplicates it
-found) and to the log, so the import history survives restarts.
+found) and to the log, so the import history survives restarts. Finding faces isn't
+an import: it only goes to the log.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from phobos import repo
+from phobos.detect import DetectorUnavailable
 from phobos.library import ImportResult, Library
 from phobos.repo import now_iso
 
@@ -27,13 +29,15 @@ log = logging.getLogger(__name__)
 
 MAX_REPORTED_ERRORS = 200
 SAVE_EVERY = 200  # files between progress writes to the history table
+# Photos in a row the face detector can't be reached for before a job gives up.
+UNREACHABLE_LIMIT = 3
 
 JobFn = Callable[[sqlite3.Connection], None]
 
 
 @dataclass
 class Job:
-    kind: str  # import | rescan
+    kind: str  # import | rescan | faces
     path: str
     recursive: bool = True
     import_id: int | None = None  # row in the ``imports`` history table
@@ -46,6 +50,10 @@ class Job:
     skipped: int = 0
     failed: int = 0
     missing: int = 0
+    # faces: how many were found and tagged "Unknown", in how many photos
+    faces: int = 0
+    with_faces: int = 0
+    unknown_person_id: int | None = None
     errors: list[dict[str, str]] = field(default_factory=list)
     message: str = ""
     created_at: str = field(default_factory=now_iso)
@@ -104,6 +112,16 @@ class JobManager:
         job = Job(kind="rescan", path=str(self.library.settings.library_dir))
         return self._submit(job, lambda conn: self._run_rescan(job, conn))
 
+    def submit_faces(self, items: list[dict[str, Any]], label: str, *, again: bool = False) -> Job:
+        """Find the faces in these photos and tag them "Unknown" (photos looked at before
+        are skipped unless ``again``)."""
+        job = Job(kind="faces", path=label, total=len(items))
+        with self.library.conn() as conn:
+            job.unknown_person_id = repo.unknown_person_id(conn)
+        return self._submit(
+            job, lambda conn: self._run_faces(job, conn, items, again), history=False
+        )
+
     def fill_places(self) -> None:
         """Name the places of older GPS-tagged items, on the job thread (after any import)."""
 
@@ -123,9 +141,12 @@ class JobManager:
 
     # ------------------------------------------------------------------ internals
 
-    def _submit(self, job: Job, fn: JobFn) -> Job:
-        with self.library.conn() as conn:
-            job.import_id = repo.create_import(conn, job.kind, job.path, recursive=job.recursive)
+    def _submit(self, job: Job, fn: JobFn, *, history: bool = True) -> Job:
+        if history:
+            with self.library.conn() as conn:
+                job.import_id = repo.create_import(
+                    conn, job.kind, job.path, recursive=job.recursive
+                )
         log.info(
             "%s #%s started: %s%s", job.kind, job.import_id, job.path,
             "" if job.recursive else " (top folder only)",
@@ -155,11 +176,18 @@ class JobManager:
             finally:
                 job.finished_at = now_iso()
                 self._save(conn, job, finished=True)
-                log.info(
-                    "%s #%s %s: %s - %d new, %d duplicates, %d skipped, %d failed",
-                    job.kind, job.import_id, job.status, job.path,
-                    job.imported, job.duplicates, job.skipped, job.failed,
-                )  # fmt: skip
+                if job.kind == "faces":
+                    log.info(
+                        "finding faces %s: %s - %d faces in %d of %d photos, %d skipped, "
+                        "%d failed", job.status, job.path, job.faces, job.with_faces,
+                        job.total, job.skipped, job.failed,
+                    )  # fmt: skip
+                else:
+                    log.info(
+                        "%s #%s %s: %s - %d new, %d duplicates, %d skipped, %d failed",
+                        job.kind, job.import_id, job.status, job.path,
+                        job.imported, job.duplicates, job.skipped, job.failed,
+                    )  # fmt: skip
 
     @staticmethod
     def _save(conn: sqlite3.Connection, job: Job, *, finished: bool = False) -> None:
@@ -239,3 +267,53 @@ class JobManager:
             )
         self._process(job, conn, new, in_place=True)
         self.library.fill_places(should_stop=lambda: job.cancel_requested)
+
+    def _run_faces(
+        self, job: Job, conn: sqlite3.Connection, items: list[dict[str, Any]], again: bool
+    ) -> None:
+        job.status = "running"
+        unreachable = 0
+        for item in items:
+            if job.cancel_requested:
+                job.status = "cancelled"
+                break
+            if not again and repo.face_scanned(conn, item):
+                job.skipped += 1
+            else:
+                try:
+                    added = self.library.tag_faces(item)
+                except DetectorUnavailable as exc:
+                    unreachable += 1
+                    job.failed += 1
+                    if len(job.errors) < MAX_REPORTED_ERRORS:
+                        job.errors.append({"file": item["original_name"], "error": str(exc)})
+                    if unreachable >= UNREACHABLE_LIMIT:
+                        job.status = "failed"
+                        job.message = str(exc)
+                        break
+                except Exception as exc:
+                    job.failed += 1
+                    if len(job.errors) < MAX_REPORTED_ERRORS:
+                        job.errors.append({"file": item["original_name"], "error": str(exc)})
+                else:
+                    unreachable = 0
+                    job.faces += added
+                    job.with_faces += bool(added)
+            job.processed += 1
+        if job.status != "failed":
+            job.message = faces_message(job)
+
+
+def faces_message(job: Job) -> str:
+    """What a face-finding job found, for the toast when it's done."""
+    if not job.faces:
+        found = "No new faces found"
+    else:
+        found = (
+            f"Found {job.faces} new face{'s' * (job.faces != 1)} in "
+            f"{job.with_faces} photo{'s' * (job.with_faces != 1)}"
+        )
+    extra = [f"{job.skipped} looked at before"] if job.skipped else []
+    if job.failed:
+        extra.append(f"{job.failed} failed")
+    return found + (f" ({', '.join(extra)})" if extra else "")

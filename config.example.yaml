@@ -28,3 +28,10 @@ import_workers: 4     # parallel files during folder imports
 
 # Extra Host headers to accept, e.g. a LAN IP if you bind to 0.0.0.0.
 allowed_hosts: []
+
+# Detection servers, by what they find. With a face detector, "Find faces" tags the faces
+# in photos as Unknown until you name them. Photos are sent to it, so keep it local.
+# The protocol is described in the README ("Finding faces") and in src/phobos/detect.py.
+# detectors:
+#   faces: http://127.0.0.1:8010/detect
+detector_timeout: 60  # seconds per photo

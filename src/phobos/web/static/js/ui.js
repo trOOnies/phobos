@@ -93,6 +93,10 @@ export function debounce(fn, ms) {
 
 // ------------------------------------------------------------------ toasts
 
+/**
+ * A short message at the bottom of the page. ``timeout: 0`` keeps it until it's removed
+ * (e.g. progress that updates). Returns the message's element.
+ */
 export function toast(message, { error = false, action, onAction, timeout = 5000 } = {}) {
   const box = document.getElementById("toasts");
   // A modal <dialog> (like the viewer) covers - and makes inert - everything outside it,
@@ -107,8 +111,12 @@ export function toast(message, { error = false, action, onAction, timeout = 5000
     el.append(h("button", { type: "button", text: action, onclick: () => { onAction?.(); el.remove(); } }));
   }
   box.append(el);
-  while (box.children.length > 3) box.firstElementChild.remove();
-  setTimeout(() => el.remove(), error ? Math.max(timeout, 8000) : timeout);
+  // Make room by dropping the oldest messages, but never one that's kept open.
+  const extra = [...box.children].filter((t) => !t.dataset.keep).slice(0, Math.max(0, box.children.length - 3));
+  for (const t of extra) t.remove();
+  if (timeout) setTimeout(() => el.remove(), error ? Math.max(timeout, 8000) : timeout);
+  else el.dataset.keep = "1";
+  return el;
 }
 
 /**

@@ -44,16 +44,19 @@ function cover(person, size = "") {
 // ------------------------------------------------------------------ picker
 
 /**
- * "Whose face is this?" - pick someone, or add someone new.
- * @param {{contains?: number[]}} opts  people already tagged in the photo
+ * "Whose face is this?" - pick someone, or add someone new. The built-in "Unknown" is
+ * only offered when ``unknown`` is set (marking a face to name later).
+ * @param {{contains?: number[], title?: string, unknown?: boolean}} opts
+ *   contains: people already tagged in the photo
  * @returns {Promise<object|null>} the person (created if new)
  */
-export async function pickPerson({ contains = [] } = {}) {
+export async function pickPerson({ contains = [], title = "Whose face is this?", unknown = false } = {}) {
   const d = document.getElementById("person-picker");
   const list = d.querySelector("#person-choices");
   const filter = d.querySelector("#person-filter");
   const nameInput = d.querySelector("#person-new-name");
-  const people = await loadPeople();
+  d.querySelector("#person-picker-title").textContent = title;
+  const people = (await loadPeople()).filter((p) => unknown || !p.is_unknown);
   const already = new Set(contains);
   nameInput.value = "";
   filter.value = "";
@@ -80,7 +83,8 @@ export async function pickPerson({ contains = [] } = {}) {
   const name = nameInput.value.trim();
   if (value !== "new" || !name) return null;
   // Typing a name that's taken picks that person instead of failing.
-  const existing = people.find((p) => sameName(p.name, name));
+  const existing = (await loadPeople()).find((p) => sameName(p.name, name));
+  if (existing?.is_unknown && !unknown) return null;
   if (existing) return existing;
   const kind = d.querySelector('input[name="picker-kind"]:checked')?.value ?? "person";
   return createPerson(name, kind);
@@ -158,16 +162,27 @@ export async function renderPeople(view) {
     h("div.cover", {}, cover(p)),
     h("h3", {}, h("span", { text: p.name })),
     h("p", {}, icon(kindIcon(p.kind)), h("span", { text: plural(p.count, "item") })));
-  const humans = people.filter((p) => p.kind !== "animal");
-  const animals = people.filter((p) => p.kind === "animal");
+  const named = people.filter((p) => !p.is_unknown);
+  const unknown = people.find((p) => p.is_unknown);
+  const humans = named.filter((p) => p.kind !== "animal");
+  const animals = named.filter((p) => p.kind === "animal");
   const group = (title, list) => (list.length
     ? h("section.people-group", {}, h("h2", { text: `${title} · ${list.length.toLocaleString()}` }), h("div.albums.people", {}, list.map(card)))
     : null);
   const meta = `${humans.length.toLocaleString()} ${humans.length === 1 ? "person" : "people"} · ${plural(animals.length, "animal")}`;
   // "You" is always there, so the hint shows until someone else is added or you're tagged.
-  const started = people.some((p) => !p.is_self || p.count);
+  const started = named.some((p) => !p.is_self || p.count) || unknown?.faces;
+  // Faces found in photos that nobody has named yet (see facefinder.js).
+  const toName = unknown?.faces
+    ? h("a.unknown-banner", { href: `#/people/${unknown.id}` },
+      h("div.cover", {}, cover(unknown)),
+      h("span", {}, h("strong", { text: `${plural(unknown.faces, "face")} to name` }),
+        h("small", { text: `Found in ${plural(unknown.count, "photo")}. Open Unknown to say who they are.` })),
+      icon("right"))
+    : null;
   view.replaceChildren(h("div.page", {},
     h("div.page-head", {}, h("h1", { text: "People & pets" }), h("span.meta", { text: meta }), h("div.actions", {}, add)),
+    toName,
     h("div", {}, group("People", humans), group("Animals", animals)),
     started ? null : h("div.empty", {}, icon("people"),
       h("h2", { text: "Who's in your photos?" }),

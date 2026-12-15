@@ -30,7 +30,8 @@ Your original files are never moved or changed. Phobos keeps its own organised c
   up on your own computer. Show only one country or city, or type a place in by hand.
 - 🧑‍🤝‍🧑 **People & pets**: draw a box around a face in a photo and say who it is – any name
   you like, for people or animals – and see all of their pictures together. Tag yourself as
-  the built-in **You**.
+  the built-in **You**. With a face detector set up, Phobos finds the faces in a whole album
+  or a selection for you. They're tagged **Unknown** until you name them, one face at a time.
 - 🔎 **Search** by file name, description, place, person, tag, camera or date (try `2023-07`).
 - ✂️ **Crop and rotate photos**: drag a box, pick a shape like Square or 16:9, turn or flip the
   photo, straighten a crooked horizon, or let Phobos trim the black borders around screenshots for you. Your original is kept in the Trash, just in case.
@@ -139,12 +140,40 @@ phobos info
 phobos backup-db DEST
 ```
 
+## Finding faces
+
+Phobos doesn't recognise faces itself. It can ask a small detection server that you run
+yourself, built on any face detector you like (RetinaFace, InsightFace, OpenCV, face_recognition...).
+Give its address in the config:
+
+```yaml
+detectors:
+  faces: http://127.0.0.1:8010/detect
+```
+
+Then **Find faces** appears on selected photos, on albums and in the viewer. Each face found
+is tagged **Unknown** until you name it under *People › Unknown › Faces to name*.
+
+The server receives `POST` `multipart/form-data` with `image` (the upright photo as a JPEG)
+and `kind` (`faces`). It answers with JSON:
+
+```json
+{"detections": [{"box": [left, top, right, bottom], "score": 0.98, "label": "face"}]}
+```
+
+Boxes are in pixels of the JPEG it was sent (`{"x", "y", "w", "h"}` works too); `score` and
+`label` are optional. `POST /api/media/<id>/detect?kind=faces` asks about one photo and
+returns the boxes as fractions of the picture, without tagging anyone. See
+[`src/phobos/detect.py`](src/phobos/detect.py) for the details.
+
 ## Privacy
 
 Phobos only listens on your own computer (`127.0.0.1`), so other devices can't reach it.
 It also refuses requests that other websites open in your browser try to send it. Your
 pictures are never uploaded anywhere, and place names are looked up offline with a
-built-in list of towns, so your locations never leave your computer either.
+built-in list of towns, so your locations never leave your computer either. The one
+exception is a face detector you set up yourself: photos are sent to the address you give.
+Phobos warns you at startup if that address isn't on your own computer.
 
 ## For the curious: how it's built
 
@@ -172,8 +201,9 @@ src/phobos/
   metadata.py   EXIF / video / file name date extraction
   thumbs.py     thumbnails and previews (WebP cache keyed by content hash)
   analysis.py   black-border and blank-shot detection for the cleanup tool
+  detect.py     asks a detection server (set up in the config) where the faces are
   library.py    import, duplicates, cropping, purge, rescan, uploads
-  jobs.py       background folder imports and rescans with progress
+  jobs.py       background folder imports, rescans and face finding, with progress
   web/          FastAPI app, JSON API, page template and static JS/CSS
 tests/          pytest suite
 ```

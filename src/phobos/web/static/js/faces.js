@@ -15,12 +15,14 @@ export class FaceLayer {
   /**
    * @param {HTMLImageElement} img  the photo, already in the stage
    * @param {HTMLElement} stage     its container (the layer is positioned inside it)
-   * @param {{onOpen?: (person) => void}} opts  a face's name was clicked
+   * @param {{onOpen?: (person) => void, onName?: (person) => void}} opts  a face's name
+   *   was clicked: onOpen for someone named, onName for an "Unknown" face (say who it is)
    */
-  constructor(img, stage, { onOpen } = {}) {
+  constructor(img, stage, { onOpen, onName } = {}) {
     this.img = img;
     this.stage = stage;
     this.onOpen = onOpen;
+    this.onName = onName;
     this.el = h("div.faces", { "aria-hidden": "true" });
     this.hint = h("div.face-hint", { hidden: true, role: "status" });
     this.drawing = null; // {resolve, cleanup} while the user is drawing a box
@@ -53,20 +55,22 @@ export class FaceLayer {
     const boxes = people.filter((p) => p.face).map((p) => {
       const { x, y, w, h: fh } = p.face;
       // Names go under the box, or above it when the box reaches the bottom.
-      const label = h("button.face-name", { type: "button", tabIndex: -1, onclick: () => this.onOpen?.(p) },
-        icon(kindIcon(p.kind)), h("span", { text: p.name }));
+      const label = h("button.face-name", {
+        type: "button", tabIndex: -1, title: p.unknown ? "Who is this?" : null,
+        onclick: () => (p.unknown ? this.onName : this.onOpen)?.(p),
+      }, icon(p.unknown ? "face" : kindIcon(p.kind)), h("span", { text: p.unknown ? "Who is this?" : p.name }));
       return h("div.face", {
-        dataset: { person: p.id, below: String(y + fh < 0.9) },
+        dataset: { face: p.face_id, unknown: String(!!p.unknown), below: String(y + fh < 0.9) },
         style: `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${fh * 100}%`,
       }, label);
     });
     this.el.replaceChildren(...boxes);
   }
 
-  /** Light up one person's box (while their name is hovered in the details). */
-  highlight(personId) {
+  /** Light up one face's box (while its name is hovered in the details). */
+  highlight(faceId) {
     for (const b of this.el.querySelectorAll(".face")) {
-      b.classList.toggle("hot", personId !== null && b.dataset.person === String(personId));
+      b.classList.toggle("hot", faceId !== null && b.dataset.face === String(faceId));
     }
   }
 

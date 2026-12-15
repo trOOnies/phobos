@@ -4,6 +4,7 @@
 
 import { api } from "./api.js";
 import { CropEditor } from "./editor.js";
+import { canFindFaces, findFaces } from "./facefinder.js";
 import { FaceLayer } from "./faces.js";
 import { invalidatePeople, kindIcon, pickPerson } from "./people.js";
 import { editPlace, formatPlace, invalidatePlaces, placeHref } from "./places.js";
@@ -45,6 +46,8 @@ export class Viewer {
       else if (this.faces?.drawing) { e.preventDefault(); this.faces.cancel(); }
     });
     this.dialog.addEventListener("close", () => this.#onClose());
+    // A face-finding job may have tagged faces in the photo on screen.
+    addEventListener("phobos:faces-found", () => { if (this.dialog.open && this.item) this.#loadDetail(); });
   }
 
   get item() {
@@ -204,24 +207,44 @@ export class Viewer {
   }
 
   /**
-   * Drag a box around a face, then say whose it is (or pass who it is, to move their
-   * box). Tags them in the photo if they weren't yet.
+   * Drag a box around a face, then say whose it is (or pass a face already tagged, to
+   * move its box). Tags them in the photo if they weren't yet. "Unknown" can be picked
+   * too, to name the face later.
    */
-  async #tagFace(person = null) {
+  async #tagFace(tagged = null) {
     const item = this.item;
     if (!this.faces || !canTagFaces(item)) return;
     if (this.info.hidden) await this.#act("info"); // show the other boxes and the names
-    const face = await this.faces.draw(person ? `Drag a box around ${person.name}'s face` : "Drag a box around a face");
+    const whose = tagged?.unknown ? "this" : tagged ? `${tagged.name}'s` : "a";
+    const face = await this.faces.draw(`Drag a box around ${whose} face`);
     if (!face || this.item?.id !== item.id) return;
-    const who = person ?? await pickPerson({
-      contains: (this.detail?.people ?? []).map((p) => p.id),
-    });
-    if (!who) return this.#renderFaces(); // drops the drawn box
     try {
+      if (tagged) {
+        this.#updated(await api.patch(`/api/faces/${tagged.face_id}`, { face }));
+        return;
+      }
+      const who = await pickPerson({ contains: this.#taggedIds(), unknown: true });
+      if (!who) return this.#renderFaces(); // drops the drawn box
       const updated = await api.put(`/api/media/${item.id}/people/${who.id}`, { face });
       invalidatePeople();
       this.#updated(updated);
     } catch (err) { toastError(err); this.#renderFaces(); }
+  }
+
+  /** People tagged in the photo (not "Unknown", which can be there more than once). */
+  #taggedIds() {
+    return (this.detail?.people ?? []).filter((p) => !p.unknown).map((p) => p.id);
+  }
+
+  /** Say who an "Unknown" face is. */
+  async #nameFace(p) {
+    const item = this.item;
+    const who = await pickPerson({ title: "Who is this?", contains: this.#taggedIds() });
+    if (!who || this.item?.id !== item.id) return;
+    try {
+      this.#updated(await api.patch(`/api/faces/${p.face_id}`, { person_id: who.id }));
+      invalidatePeople();
+    } catch (err) { toastError(err); }
   }
 
   #render() {
@@ -280,6 +303,7 @@ export class Viewer {
       this.stage.replaceChildren(img);
       this.faces = new FaceLayer(img, this.stage, {
         onOpen: (p) => { this.dialog.close(); location.hash = `#/people/${p.id}`; },
+        onName: (p) => this.#nameFace(p),
       });
       this.#renderFaces();
       return;
@@ -391,30 +415,44 @@ export class Viewer {
     const people = this.detail?.people ?? [];
     const remove = async (p) => {
       try {
-        await api.action([item.id], "remove_person", { person_id: p.id });
+        this.#updated(await api.del(`/api/faces/${p.face_id}`));
         invalidatePeople();
-        await this.#loadDetail();
       } catch (err) { toastError(err); }
     };
     const editable = canTagFaces(item);
-    const chips = people.map((p) => h("span.chip", {
-      onpointerenter: () => this.faces?.highlight(p.id),
-      onpointerleave: () => this.faces?.highlight(null),
-    },
-      h("a", { href: `#/people/${p.id}`, onclick: () => this.dialog.close(), title: `Everything with ${p.name}` },
-        icon(kindIcon(p.kind)), h("span", { text: p.name })),
-      editable ? h("button", { type: "button", "aria-label": `Move ${p.name}'s face box`, title: `Move ${p.name}'s face box`,
-        onclick: () => this.#tagFace(p) }, icon("face")) : null,
-      h("button", { type: "button", "aria-label": `${p.name} isn't in this`, title: `${p.name} isn't in this`,
-        onclick: () => remove(p) }, icon("close"))));
+    const chips = people.map((p) => {
+      // An "Unknown" face: its name is a button that asks who it is.
+      const name = p.unknown
+        ? h("button.chip-name", { type: "button", onclick: () => this.#nameFace(p), title: "Who is this?" },
+          icon("face"), h("span", { text: "Unknown · who is this?" }))
+        : h("a", { href: `#/people/${p.id}`, onclick: () => this.dialog.close(), title: `Everything with ${p.name}` },
+          icon(kindIcon(p.kind)), h("span", { text: p.name }));
+      const whose = p.unknown ? "this" : `${p.name}'s`;
+      return h("span.chip", {
+        onpointerenter: () => this.faces?.highlight(p.face_id),
+        onpointerleave: () => this.faces?.highlight(null),
+      },
+        name,
+        editable ? h("button", { type: "button", "aria-label": `Move ${whose} face box`, title: `Move ${whose} face box`,
+          onclick: () => this.#tagFace(p) }, icon("face")) : null,
+        h("button", { type: "button", "aria-label": p.unknown ? "Untag this face" : `${p.name} isn't in this`,
+          title: p.unknown ? "Not a face, or nobody to name" : `${p.name} isn't in this`,
+          onclick: () => remove(p) }, icon("close")));
+    });
     const tagFace = editable
       ? h("button.link-btn.tag-face", { type: "button", onclick: () => this.#tagFace() }, icon("face"), h("span", { text: "Tag someone (T)" }))
+      : null;
+    const find = editable && canFindFaces()
+      ? h("button.link-btn.tag-face", {
+        type: "button", title: "Ask the face detector for the faces in this photo; new ones are tagged Unknown",
+        onclick: () => findFaces({ ids: [item.id], again: true }).catch(toastError),
+      }, icon("search"), h("span", { text: "Find faces" }))
       : null;
     if (!chips.length && !tagFace) return null;
     return h("section.people-field", {},
       h("span.label", { text: "People & pets" }),
       chips.length ? h("div.chips", {}, chips) : null,
-      tagFace);
+      h("div.row", {}, tagFace, find));
   }
 }
 

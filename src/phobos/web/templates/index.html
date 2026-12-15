@@ -316,6 +316,23 @@
                 select a photo and click <strong>Use as photo</strong>.</li>
               <li>Removing someone only forgets the name &ndash; their photos stay in your library.</li>
             </ul>
+            <h3>Finding faces for you</h3>
+            <p>If a face detector is set up (see below), Phobos can find the faces for you:</p>
+            <ul>
+              <li>Select some photos and click <strong>Find faces</strong>, or open an album and click
+                <strong>Find faces</strong> there. In the viewer's details, <strong>Find faces</strong> looks
+                at just that photo. It runs in the background; a message shows how it's going.</li>
+              <li>Every face it finds is tagged <strong>Unknown</strong> (dashed box) until you say who it is.
+                Faces you've already marked are left alone, and photos it has looked at before are skipped.</li>
+              <li>When it's done, click <strong>Name them</strong> in the message (or open
+                <strong>Unknown</strong> in <a href="#/people">People</a>). Under <strong>Faces to name</strong>,
+                click a face and pick who it is, or add someone new. &times; untags a face that isn't one,
+                or someone you don't want to name. In the viewer, click <strong>Who is this?</strong> on a box.</li>
+              <li><strong>Unknown</strong> is built in, like You: it can't be renamed or removed.</li>
+              <li>To set one up, add the address of a face detection server to the config file:
+                <code>detectors: {faces: http://127.0.0.1:8010/detect}</code>. The photos are sent to it, so keep
+                it on your own computer.</li>
+            </ul>
           </section>
 
           <section class="card help-page" data-topic="places">
