@@ -250,8 +250,40 @@ input[type="text"], input[type="search"]:not(#search), input:not([type]), input[
   width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg);
 }
 textarea { resize: vertical; min-height: 64px; }
-.progress { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
-.progress > div { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
+/* Progress: a pink trail with a little Phobos moon riding its edge. Without a known amount
+   (.busy) the moon keeps orbiting across the track instead. */
+.progress { --moon: 14px; position: relative; height: 6px; margin-block: 4px; border-radius: 999px;
+  background: var(--accent-soft); }
+.progress > div { position: relative; height: 100%; width: 0; border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent), var(--accent));
+  transition: width .3s ease-out; }
+.progress > div::after {
+  content: ""; position: absolute; top: 50%; right: calc(var(--moon) / -2);
+  width: var(--moon); height: calc(var(--moon) * .88); border-radius: 50%;
+  transform: translateY(-50%) rotate(-18deg);
+  background:
+    radial-gradient(circle at 34% 40%, #4a0b3070 0 11%, transparent 13%),
+    radial-gradient(circle at 64% 64%, #4a0b3059 0 16%, transparent 18%),
+    radial-gradient(circle at 38% 34%, #e9a0c6, #9b1b66 55%, #4a0b30);
+  box-shadow: 0 1px 3px #0005;
+}
+.progress.busy { clip-path: inset(calc(var(--moon) / -2) 0 round 999px); }
+/* Still by default (a soft, moonless trail); the moon only sweeps across when motion is welcome. */
+.progress.busy > div { position: absolute; inset-block: 0; left: 0; width: 100%; opacity: .5; transition: none; }
+.progress.busy > div::after { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .progress.busy > div { width: 38%; opacity: 1;
+    animation: progress-sweep 1.5s cubic-bezier(.45, .05, .55, .95) infinite; }
+  .progress.busy > div::after { display: block; }
+  /* translate % is of the trail itself (38% of the track) */
+  @keyframes progress-sweep {
+    from { translate: calc(-100% - var(--moon)); }
+    to { translate: calc(100% / .38 + var(--moon)); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress > div, .brand img { transition: none; }
+}
 .job { padding: 10px 0; border-top: 1px solid var(--border); display: grid; gap: 6px; }
 .job .row { justify-content: space-between; }
 .job .path { font-family: ui-monospace, monospace; font-size: .85rem; overflow-wrap: anywhere; }

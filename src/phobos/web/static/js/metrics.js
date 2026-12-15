@@ -5,12 +5,13 @@
 import { api, qs } from "./api.js";
 import { screenNames, sideBySide } from "./editor.js";
 import {
-  button, confirmDialog, formatBytes, formatDuration, formatLongDate, h, icon, plural, toast, toastError,
+  button, confirmDialog, formatBytes, formatDuration, formatLongDate, h, icon, plural, progressBar, toast, toastError,
 } from "./ui.js";
 
 const SMALL_KEY = "phobos.cleanup.smallKb";
 const SMALL_OPTIONS = [20, 50, 100, 500];
 const LIST_LIMIT = 200;
+const BUSY_DELAY = 150; // ms before a running heuristic shows its progress (no flash when it's quick)
 const DATE_SOURCES = {
   exif: "Camera (EXIF)", video: "Video file", filename: "File name",
   file: "Modified time", manual: "Set by you",
@@ -218,7 +219,16 @@ class Cleanup {
     this.paused = false;
     try { this.smallKb = Number(localStorage.getItem(SMALL_KEY)) || 50; } catch { this.smallKb = 50; }
 
-    this.progress = h("div.analysis", { hidden: true });
+    // Checking photos (black borders, screens, blank, broken): one bar, so it glides along.
+    this.checkBar = progressBar("Checking photos", 0);
+    this.checkText = h("span");
+    this.checkToggle = h("span");
+    this.progress = h("div.analysis", { hidden: true },
+      h("div.row", {}, this.checkText, this.checkToggle), this.checkBar.el);
+    // A longer action on several items (cropping), with its own progress.
+    this.taskText = h("span", { "aria-live": "polite" });
+    this.taskBar = progressBar("Progress");
+    this.task = h("div.analysis", { hidden: true }, this.taskText, this.taskBar.el);
     this.chips = h("div.cleanup-chips", { role: "group", "aria-label": "What to look for" });
     this.panel = h("div.cleanup-panel");
     const small = h("select", { "aria-label": "Very small means under" },
@@ -234,7 +244,7 @@ class Cleanup {
           h("h2", { id: "cleanup-title", text: "Clean up" }),
           h("p", { text: "Things you might not want to keep. Nothing is deleted from here: whatever you remove goes to the Trash first." })),
         h("label.cleanup-option", {}, h("span", { text: "“Very small” means under" }), small)),
-      this.progress, this.chips, this.panel);
+      this.progress, this.chips, this.task, this.panel);
   }
 
   async start() {
@@ -283,18 +293,13 @@ class Cleanup {
     const a = this.summary?.analysis;
     if (!a || (!a.pending && !this.analysing)) { this.progress.hidden = true; return; }
     const done = a.total - a.pending;
-    const pct = a.total ? Math.round((done / a.total) * 100) : 100;
-    const toggle = this.analysing
+    this.checkText.textContent = this.analysing
+      ? `Looking at your photos for black borders, several screens, blank and broken shots… ${done.toLocaleString()} of ${a.total.toLocaleString()}`
+      : `${plural(a.pending, "photo")} not checked yet for black borders, several screens, blank and broken shots.`;
+    this.checkToggle.replaceChildren(this.analysing
       ? button("Pause", { cls: "btn small", onclick: () => { this.paused = true; } })
-      : button("Continue", { cls: "btn small", onclick: () => this.analyse() });
-    this.progress.replaceChildren(
-      h("div.row", {},
-        h("span", { text: this.analysing
-          ? `Looking at your photos for black borders, several screens, blank and broken shots… ${done.toLocaleString()} of ${a.total.toLocaleString()}`
-          : `${plural(a.pending, "photo")} not checked yet for black borders, several screens, blank and broken shots.` }),
-        toggle),
-      h("div.progress", { role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100, "aria-label": "Checking photos" },
-        h("div", { style: `width:${pct}%` })));
+      : button("Continue", { cls: "btn small", onclick: () => this.analyse() }));
+    this.checkBar.set(a.total ? done / a.total : 1);
     this.progress.hidden = false;
   }
 
@@ -309,17 +314,48 @@ class Cleanup {
 
   async #loadList() {
     const cat = this.summary.categories.find((c) => c.id === this.category);
+    // Running the heuristic can take a moment on a big library: show it's at work.
+    const busy = setTimeout(() => {
+      if (this.isAlive() && this.category === cat.id) this.#drawSearching(cat);
+    }, BUSY_DELAY);
     let page;
     try {
       page = await api.get(`/api/cleanup/${cat.id}${qs({ small_kb: this.smallKb, limit: LIST_LIMIT })}`);
-    } catch (err) { toastError(err); return; }
+    } catch (err) {
+      toastError(err);
+      if (this.isAlive() && this.category === cat.id && this.panel.hasAttribute("aria-busy")) {
+        this.panel.removeAttribute("aria-busy");
+        this.panel.replaceChildren(h("p.muted", { text: "Couldn't look for these. Pick the category again to retry." }));
+      }
+      return;
+    } finally { clearTimeout(busy); }
     if (!this.isAlive() || this.category !== cat.id) return;
     this.selected.clear();
     this.list = new CleanupList(cat.id, page.items, (ids) => this.#removed(ids));
     this.#drawPanel(cat, page.total);
   }
 
+  #drawSearching(cat) {
+    const bar = progressBar(`Finding ${cat.label.toLowerCase()}`);
+    this.panel.setAttribute("aria-busy", "true");
+    this.panel.replaceChildren(
+      h("p.cleanup-desc", {}, h("strong", { text: cat.label }), " – ", cat.description),
+      h("div.analysis.cleanup-searching", {},
+        h("span", { text: `Finding ${cat.label.toLowerCase()}…` }), bar.el));
+  }
+
+  /** Show a running action ("Cropping 3 of 12…"); ``text`` null hides it. */
+  #showTask(text, fraction = null) {
+    this.task.hidden = text === null;
+    this.panel.inert = text !== null; // no second action while one is running
+    if (text === null) return;
+    this.taskText.textContent = text;
+    this.taskBar.el.setAttribute("aria-label", text);
+    this.taskBar.set(fraction);
+  }
+
   #drawPanel(cat, total) {
+    this.panel.removeAttribute("aria-busy");
     const list = this.list;
     const croppable = cat.id === "croppable";
     const selectAll = h("input", { type: "checkbox", "aria-label": "Select all" });
@@ -365,8 +401,14 @@ class Cleanup {
 
   async #trash(ids) {
     if (!ids.length) return;
+    const busy = ids.length > 1
+      ? setTimeout(() => this.#showTask(`Moving ${plural(ids.length, "item")} to the trash…`), BUSY_DELAY) : null;
     try {
-      await api.action(ids, "trash", { reason: this.list.category }); // counted as saved by Clean up
+      // counted as saved by Clean up
+      try { await api.action(ids, "trash", { reason: this.list.category }); } finally {
+        clearTimeout(busy);
+        this.#showTask(null);
+      }
       this.list.remove(ids);
       toast(`Moved ${plural(ids.length, "item")} to the trash`, {
         action: "Undo",
@@ -387,7 +429,8 @@ class Cleanup {
       confirm: "Crop",
     }))) return;
     const done = [];
-    for (const item of items) {
+    for (const [i, item] of items.entries()) {
+      if (items.length > 1) this.#showTask(`Cropping ${i + 1} of ${items.length}…`, i / items.length);
       try {
         const { left, top, right, bottom } = boxOf(item);
         await api.post(`/api/media/${item.id}/edit`, {
@@ -398,6 +441,7 @@ class Cleanup {
         toastError(`${item.original_name}: ${err.message}`);
       }
     }
+    this.#showTask(null);
     if (done.length) {
       this.list.remove(done);
       toast(`Cropped ${plural(done.length, "photo")}. The originals are in the Trash.`, {

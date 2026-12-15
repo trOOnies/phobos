@@ -48,6 +48,28 @@ export const formatLongDate = (s) => longDateFmt.format(parseDate(s));
 export const formatMonth = (ym) => monthFmt.format(new Date(`${ym}-01T00:00:00`));
 export const formatShortMonth = (ym) => shortMonthFmt.format(new Date(`${ym}-01T00:00:00`));
 
+/**
+ * A progress bar (styled as ``.progress``). ``set(fraction)`` shows how far along it is (0-1);
+ * ``set(null)`` means "working, amount unknown" and keeps the moon orbiting.
+ */
+export function progressBar(label, value = null) {
+  const fill = h("div");
+  const el = h("div.progress", { role: "progressbar", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": 100 }, fill);
+  const set = (v) => {
+    el.classList.toggle("busy", v === null);
+    if (v === null) {
+      el.removeAttribute("aria-valuenow");
+      fill.style.width = "";
+    } else {
+      const pct = Math.round(Math.min(1, Math.max(0, v)) * 100);
+      el.setAttribute("aria-valuenow", pct);
+      fill.style.width = `${pct}%`;
+    }
+  };
+  set(value);
+  return { el, set };
+}
+
 export function formatBytes(n) {
   if (!n) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
