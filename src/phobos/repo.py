@@ -209,17 +209,31 @@ def set_favorite(conn: sqlite3.Connection, ids: Sequence[int], value: bool) -> i
     return conn.execute(sql, [int(value), *ids]).rowcount
 
 
-def trash(conn: sqlite3.Connection, ids: Sequence[int]) -> int:
+def trash(
+    conn: sqlite3.Connection,
+    ids: Sequence[int],
+    *,
+    reason: str | None = None,
+    replacement_size: int = 0,
+) -> int:
+    """Move items to the trash. ``reason`` is the Clean up category they were removed from
+    (None when trashed by hand); ``replacement_size`` is the size of a copy kept instead."""
     if not ids:
         return 0
-    sql = f"UPDATE media SET deleted_at = ? WHERE deleted_at IS NULL AND id IN ({_in(ids)})"
-    return conn.execute(sql, [now_iso(), *ids]).rowcount
+    sql = (
+        "UPDATE media SET deleted_at = ?, trash_reason = ?, trash_replacement_size = ? "
+        f"WHERE deleted_at IS NULL AND id IN ({_in(ids)})"
+    )
+    return conn.execute(sql, [now_iso(), reason, replacement_size, *ids]).rowcount
 
 
 def restore(conn: sqlite3.Connection, ids: Sequence[int]) -> int:
     if not ids:
         return 0
-    sql = f"UPDATE media SET deleted_at = NULL WHERE id IN ({_in(ids)})"
+    sql = (
+        "UPDATE media SET deleted_at = NULL, trash_reason = NULL, trash_replacement_size = 0 "
+        f"WHERE id IN ({_in(ids)})"
+    )
     return conn.execute(sql, list(ids)).rowcount
 
 
@@ -232,6 +246,22 @@ def trashed(conn: sqlite3.Connection, ids: Sequence[int] | None = None) -> list[
         sql += f" AND id IN ({_in(ids)})"
         params = list(ids)
     return [_row(r) for r in conn.execute(sql, params)]
+
+
+def record_freed(conn: sqlite3.Connection, ids: Sequence[int], missing: Iterable[int] = ()) -> None:
+    """Log trashed items about to be deleted for good. Files in ``missing`` were already
+    gone from disk, so deleting them frees nothing."""
+    if not ids:
+        return
+    gone = list(missing)
+    present = f"id NOT IN ({_in(gone)})" if gone else "1"
+    conn.execute(
+        "INSERT INTO freed (purged_at, reason, kind, size, replacement_size) "
+        f"SELECT ?, trash_reason, kind, CASE WHEN {present} THEN size ELSE 0 END, "
+        f"CASE WHEN {present} THEN trash_replacement_size ELSE 0 END FROM media "
+        f"WHERE deleted_at IS NOT NULL AND id IN ({_in(ids)})",
+        [now_iso(), *gone, *gone, *ids],
+    )
 
 
 def delete_rows(conn: sqlite3.Connection, ids: Sequence[int]) -> None:
@@ -1009,6 +1039,7 @@ def metrics(conn: sqlite3.Connection) -> dict[str, Any]:
 
     return {
         "totals": totals,
+        "savings": savings(conn),
         "by_year": rows(
             "SELECT substr(taken_at, 1, 4) AS year, SUM(kind = 'image') AS photos, "
             f"SUM(kind = 'video') AS videos, SUM(size) AS bytes FROM media WHERE {live} "
@@ -1032,4 +1063,51 @@ def metrics(conn: sqlite3.Connection) -> dict[str, Any]:
             f"SELECT taken_at_source AS source, COUNT(*) AS count FROM media WHERE {live} "
             "GROUP BY source ORDER BY count DESC"
         ),
+    }
+
+
+def savings(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Space Clean up has saved: ``freed`` is already off the disk, ``pending`` waits in the
+    trash. Bytes are net of the edited copies kept in place of cropped photos."""
+    freed = {
+        r["reason"]: dict(r)
+        for r in conn.execute(
+            "SELECT reason, COUNT(*) AS items, COALESCE(SUM(size - replacement_size), 0) AS bytes,"
+            " MIN(purged_at) AS since FROM freed GROUP BY reason"
+        )
+    }
+    pending = {
+        r["reason"]: dict(r)
+        for r in conn.execute(
+            "SELECT trash_reason AS reason, COUNT(*) AS items,"
+            " COALESCE(SUM(size - trash_replacement_size), 0) AS bytes"
+            " FROM media WHERE deleted_at IS NOT NULL GROUP BY trash_reason"
+        )
+    }
+    zero = {"items": 0, "bytes": 0}
+
+    def total(groups: dict[str | None, dict[str, Any]]) -> dict[str, int]:
+        cleanup = [g for reason, g in groups.items() if reason is not None]
+        return {k: sum(g[k] for g in cleanup) for k in ("items", "bytes")}
+
+    # Categories that are gone from CLEANUP still count in the totals, listed by their id.
+    reasons = [*CLEANUP, *sorted(r for r in {*freed, *pending} if r and r not in CLEANUP)]
+    by_category = []
+    for reason in reasons:
+        f, p = freed.get(reason), pending.get(reason)
+        if f or p:
+            by_category.append({
+                "id": reason,
+                "label": CLEANUP[reason][0] if reason in CLEANUP else reason,
+                "freed": {k: f[k] for k in zero} if f else zero,
+                "pending": {k: p[k] for k in zero} if p else zero,
+            })  # fmt: skip
+    since = [g["since"] for reason, g in freed.items() if reason is not None]
+    return {
+        "freed": total(freed),
+        "pending": total(pending),
+        "since": min(since) if since else None,
+        "by_category": by_category,
+        # deleted from the trash without Clean up's help, for comparison
+        "manual": {k: freed[None][k] for k in zero} if None in freed else zero,
     }

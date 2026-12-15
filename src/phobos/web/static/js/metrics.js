@@ -53,6 +53,7 @@ function overviewNodes(m) {
     tile("With a place", t.with_place.toLocaleString(), `${pct(t.with_place)} · ${t.with_location.toLocaleString()} with GPS`),
     tile("People & pets", t.people.toLocaleString(), `in ${plural(t.with_people, "item")}`, "#/people"),
     tile("Trash", t.trash.toLocaleString(), t.trash ? `${formatBytes(t.trash_bytes)} to free up` : "Empty", "#/trash"),
+    savedTile(m.savings),
   ];
   const span = t.oldest ? `${formatLongDate(t.oldest)} – ${formatLongDate(t.newest)}` : "";
   return [
@@ -74,8 +75,56 @@ function overviewNodes(m) {
           : h("p.muted", { text: "No places yet. Photos with GPS get one automatically; you can also set it in the viewer." })),
       h("section.card", {}, h("h2", { text: "Where the dates come from" }),
         hbars(m.date_sources.map((r) => ({ label: DATE_SOURCES[r.source] ?? r.source, value: r.count }))),
-        h("p.card-note", { text: "Dates from the file name or modified time are guesses. Fix them in the viewer's details." }))),
+        h("p.card-note", { text: "Dates from the file name or modified time are guesses. Fix them in the viewer's details." })),
+      savingsCard(m.savings)),
   ];
+}
+
+// ------------------------------------------------------------------ space saved by Clean up
+
+/** Like formatBytes, but a crop that came out bigger than its original can go below zero. */
+function signedBytes(n) {
+  return n < 0 ? `−${formatBytes(-n)}` : formatBytes(n);
+}
+
+function savedTile(s) {
+  const pending = s.pending.bytes > 0 ? `${formatBytes(s.pending.bytes)} more when you empty the Trash` : "";
+  if (!s.freed.items) {
+    return tile("Saved by Clean up", "0 B", pending || "Nothing removed with Clean up yet", pending ? "#/trash" : undefined);
+  }
+  return tile("Saved by Clean up", signedBytes(s.freed.bytes),
+    pending || `${plural(s.freed.items, "item")} deleted for good`, pending ? "#/trash" : undefined);
+}
+
+/** Where the saved space came from, by cleanup category: freed for good, plus what's still in the Trash. */
+function savingsCard(s) {
+  if (!s.by_category.length) return null;
+  const rows = s.by_category
+    .map((c) => ({ ...c, total: c.freed.bytes + c.pending.bytes }))
+    .sort((a, b) => b.total - a.total);
+  const max = Math.max(1, ...rows.map((r) => r.total));
+  const note = [];
+  if (s.since) note.push(`Counting since ${formatLongDate(s.since)}.`);
+  if (s.pending.items) {
+    const one = s.pending.items === 1;
+    note.push(`${plural(s.pending.items, "item")} removed with Clean up ${one ? "is" : "are"} still in the Trash and ${one ? "keeps" : "keep"} using space until you empty it.`);
+  }
+  if (s.manual.items) note.push(`You also freed ${formatBytes(Math.max(0, s.manual.bytes))} by deleting ${plural(s.manual.items, "other item")} yourself.`);
+  return h("section.card", {},
+    h("h2", { text: "Space saved by Clean up" }),
+    h("ul.hbars.savings", {}, rows.map((r) => {
+      const parts = [];
+      if (r.freed.items) parts.push(`${signedBytes(r.freed.bytes)} freed`);
+      if (r.pending.items) parts.push(`${signedBytes(r.pending.bytes)} in Trash`);
+      const title = `${r.label}: ${plural(r.freed.items, "item")} deleted, ${plural(r.pending.items, "item")} in the Trash`;
+      return h("li", { title },
+        h("span.hbar-label", { text: r.label }),
+        h("span.hbar-track", {},
+          h("span.hbar-fill", { style: `width:${Math.max(0, r.freed.bytes) / max * 100}%` }),
+          h("span.hbar-fill.pending", { style: `width:${Math.max(0, r.pending.bytes) / max * 100}%` })),
+        h("span.hbar-value", { text: parts.join(" · ") }));
+    })),
+    note.length ? h("p.card-note", { text: note.join(" ") }) : null);
 }
 
 function tile(label, value, sub, href) {
@@ -317,7 +366,7 @@ class Cleanup {
   async #trash(ids) {
     if (!ids.length) return;
     try {
-      await api.action(ids, "trash");
+      await api.action(ids, "trash", { reason: this.list.category }); // counted as saved by Clean up
       this.list.remove(ids);
       toast(`Moved ${plural(ids.length, "item")} to the trash`, {
         action: "Undo",
@@ -341,7 +390,9 @@ class Cleanup {
     for (const item of items) {
       try {
         const { left, top, right, bottom } = boxOf(item);
-        await api.post(`/api/media/${item.id}/edit`, { crop: { left, top, right, bottom }, mode: "replace" });
+        await api.post(`/api/media/${item.id}/edit`, {
+          crop: { left, top, right, bottom }, mode: "replace", reason: this.list.category,
+        });
         done.push(item.id);
       } catch (err) {
         toastError(`${item.original_name}: ${err.message}`);
@@ -433,6 +484,7 @@ class CleanupList {
   }
 
   // grid interface used by the viewer
+  get trashReason() { return this.category; } // trashing from the viewer counts for Clean up too
   tileFor() { return null; }
   loadMore() { return Promise.resolve(); }
   update(item) {

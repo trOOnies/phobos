@@ -242,6 +242,13 @@ class BulkAction(BaseModel):
     tag: str | None = Field(None, max_length=64)
     person_id: int | None = None
     place: PlaceIn | None = None
+    # trash: the Clean up category the items were removed from, to count the space it saves
+    reason: str | None = None
+
+
+def _check_reason(reason: str | None) -> None:
+    if reason is not None and reason not in repo.CLEANUP:
+        raise HTTPException(422, "reason must be a cleanup category")
 
 
 @router.post("/media/actions")
@@ -260,11 +267,12 @@ def bulk_action(body: BulkAction, conn: ConnDep, library: LibraryDep) -> dict[st
         _require_person(conn, body.person_id)
     if a == "set_place" and body.place is None:
         raise HTTPException(422, "place is required")
+    _check_reason(body.reason)
 
     if a in ("favorite", "unfavorite"):
         n = repo.set_favorite(conn, ids, a == "favorite")
     elif a == "trash":
-        n = repo.trash(conn, ids)
+        n = repo.trash(conn, ids, reason=body.reason)
     elif a == "restore":
         n = repo.restore(conn, ids)
     elif a == "purge":
@@ -356,11 +364,14 @@ class EditIn(BaseModel):
     angle: float = Field(0.0, ge=-45, le=45)  # straighten, degrees clockwise (after flip)
     # copy: keep the original next to the edit; replace: the original goes to the trash
     mode: Literal["copy", "replace"] = "copy"
+    # replace: the Clean up category the edit came from, to count the space it saves
+    reason: str | None = None
 
 
 @router.post("/media/{media_id}/edit")
 def edit_media(media_id: int, body: EditIn, conn: ConnDep, library: LibraryDep) -> dict[str, Any]:
     item = _require_media(conn, media_id)
+    _check_reason(body.reason)
     c = body.crop
     try:
         new_id = library.crop(
@@ -368,6 +379,7 @@ def edit_media(media_id: int, body: EditIn, conn: ConnDep, library: LibraryDep) 
             (c.left, c.top, c.right, c.bottom),
             replace=body.mode == "replace",
             turn=repo.Turn(body.rotate, body.flip, body.angle),
+            reason=body.reason,
         )
     except EditError as exc:
         raise HTTPException(400, str(exc)) from exc

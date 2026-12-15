@@ -405,3 +405,94 @@ def test_several_screens_cleanup(client: TestClient, src_dir: Path):
     assert (new["width"], new["height"]) == pytest.approx(QHD, abs=8)
     analyse_all(client)
     assert category(client, "screens") == []
+
+
+# ------------------------------------------------------------------ space saved by Clean up
+
+
+def savings(client: TestClient) -> dict:
+    return client.get("/api/metrics").json()["savings"]
+
+
+def act(client: TestClient, ids: list[int], action: str, **extra):
+    r = client.post("/api/media/actions", json={"ids": ids, "action": action, **extra})
+    assert r.status_code == 200, r.text
+    return r
+
+
+def test_savings_count_cleanup_deletions_once_the_trash_is_emptied(client: TestClient, items):
+    size = {k: client.get(f"/api/media/{i}").json()["size"] for k, i in items.items()}
+    assert savings(client) == {
+        "freed": {"items": 0, "bytes": 0}, "pending": {"items": 0, "bytes": 0},
+        "since": None, "by_category": [], "manual": {"items": 0, "bytes": 0},
+    }  # fmt: skip
+
+    act(client, [items["black"]], "trash", reason="blank")
+    act(client, [items["clip"]], "trash", reason="short")
+    act(client, [items["plain"]], "trash")  # by hand: not Clean up's doing
+    s = savings(client)
+    assert s["freed"] == {"items": 0, "bytes": 0}  # nothing is off the disk yet
+    assert s["pending"] == {"items": 2, "bytes": size["black"] + size["clip"]}
+    assert [c["id"] for c in s["by_category"]] == ["blank", "short"]  # in CLEANUP order
+    assert s["by_category"][0]["label"] == "Blank or black shots"
+
+    # restoring takes it off the count; trashing it again by hand doesn't bring it back
+    act(client, [items["clip"]], "restore")
+    act(client, [items["clip"]], "trash")
+    assert savings(client)["pending"] == {"items": 1, "bytes": size["black"]}
+
+    assert client.delete("/api/trash").json()["affected"] == 3
+    s = savings(client)
+    assert s["freed"] == {"items": 1, "bytes": size["black"]}
+    assert s["pending"] == {"items": 0, "bytes": 0}
+    assert s["since"]
+    assert s["by_category"] == [{
+        "id": "blank", "label": "Blank or black shots",
+        "freed": {"items": 1, "bytes": size["black"]}, "pending": {"items": 0, "bytes": 0},
+    }]  # fmt: skip
+    assert s["manual"] == {"items": 2, "bytes": size["plain"] + size["clip"]}
+
+
+def test_savings_of_a_cleanup_crop_are_net_of_the_new_copy(client: TestClient, items):
+    src = items["bordered"]
+    before = client.get(f"/api/media/{src}").json()["size"]
+    r = client.post(f"/api/media/{src}/edit", json={
+        "crop": {"left": 0.25, "top": 1 / 3, "right": 0.75, "bottom": 2 / 3},
+        "mode": "replace", "reason": "croppable",
+    })  # fmt: skip
+    assert r.status_code == 200, r.text
+    after = r.json()["media"]["size"]
+    assert savings(client)["pending"] == {"items": 1, "bytes": before - after}
+
+    act(client, [src], "purge")
+    s = savings(client)
+    assert s["freed"] == {"items": 1, "bytes": before - after}
+    assert s["by_category"][0]["id"] == "croppable"
+
+    # an edit outside Clean up doesn't count
+    plain = items["plain"]
+    client.post(f"/api/media/{plain}/edit", json={
+        "crop": {"left": 0, "top": 0, "right": 0.5, "bottom": 0.5}, "mode": "replace",
+    })  # fmt: skip
+    assert savings(client)["pending"] == {"items": 0, "bytes": 0}
+
+
+def test_savings_ignore_files_already_missing(client: TestClient, items, no_ffmpeg):
+    gone = client.get(f"/api/media/{items['black']}").json()
+    (no_ffmpeg.library_dir / gone["rel_path"]).unlink()
+    act(client, [gone["id"]], "trash", reason="blank")
+    act(client, [gone["id"]], "purge")
+    assert savings(client)["freed"] == {"items": 1, "bytes": 0}
+
+
+def test_savings_reason_must_be_a_cleanup_category(client: TestClient, items):
+    r = client.post(
+        "/api/media/actions", json={"ids": [items["black"]], "action": "trash", "reason": "nope"}
+    )
+    assert r.status_code == 422
+    r = client.post(f"/api/media/{items['plain']}/edit", json={
+        "crop": {"left": 0, "top": 0, "right": 0.5, "bottom": 0.5}, "mode": "replace",
+        "reason": "nope",
+    })  # fmt: skip
+    assert r.status_code == 422
+    assert not client.get(f"/api/media/{items['plain']}").json()["deleted_at"]

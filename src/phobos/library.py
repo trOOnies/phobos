@@ -383,13 +383,15 @@ class Library:
         *,
         replace: bool,
         turn: repo.Turn | None = None,
+        reason: str | None = None,
     ) -> int:
         """Save an edited (turned and/or cropped) copy of a photo and return its id.
 
         ``turn`` rotates and flips the upright picture first (see :class:`repo.Turn`); ``box``
         is then (left, top, right, bottom) as fractions of the turned picture.
         The copy gets the original's date, description, favorite, tags and albums.
-        With ``replace`` the original goes to the trash (restorable until emptied).
+        With ``replace`` the original goes to the trash (restorable until emptied), noting
+        ``reason`` (the Clean up category the edit came from, if any) and the copy's size.
         """
         if item["kind"] != "image":
             raise EditError("Only photos can be edited.")
@@ -433,7 +435,11 @@ class Library:
                     size=(item["width"] or 1, item["height"] or 1),
                 )
             if replace:
-                repo.trash(conn, [item["id"]])
+                # A duplicate of a photo already in the library takes no extra space.
+                added = 0
+                if result.status == "imported":
+                    added = repo.get_media(conn, result.media_id)["size"]  # type: ignore[index]
+                repo.trash(conn, [item["id"]], reason=reason, replacement_size=added)
         log.info("edited %s -> media %s%s", item["rel_path"], result.media_id,
                  " (original trashed)" if replace else "")  # fmt: skip
         return result.media_id
@@ -445,9 +451,13 @@ class Library:
         with self.conn() as conn:
             items = repo.trashed(conn, ids)
         root = self.settings.library_dir
+        missing = []  # already gone from disk: deleting them frees nothing
         for item in items:
             path = self.original_path(item)
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                missing.append(item["id"])
             for variant in ("thumbs", "previews"):
                 self._cache(variant, item["sha256"]).unlink(missing_ok=True)
             # Tidy up emptied YYYY/MM folders, never going above the library root.
@@ -458,8 +468,10 @@ class Library:
                 except OSError:
                     break
                 parent = parent.parent
-        with self.conn() as conn:
-            repo.delete_rows(conn, [i["id"] for i in items])
+        ids = [i["id"] for i in items]
+        with self.conn() as conn, db.transaction(conn):
+            repo.record_freed(conn, ids, missing)
+            repo.delete_rows(conn, ids)
         return len(items)
 
     # ------------------------------------------------------------------ uploads

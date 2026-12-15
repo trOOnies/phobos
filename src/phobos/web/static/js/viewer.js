@@ -126,7 +126,7 @@ export class Viewer {
         }
         case "trash": {
           if (item.deleted_at) return;
-          await api.action([item.id], "trash");
+          await api.action([item.id], "trash", { reason: this.grid.trashReason });
           toast("Moved to trash", {
             action: "Undo",
             onAction: () => this.onRestore([item.id]),

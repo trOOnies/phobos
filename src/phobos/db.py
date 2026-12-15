@@ -189,6 +189,23 @@ MIGRATIONS: list[str] = [
     ALTER TABLE media_people ADD COLUMN tagged_at TEXT;
     UPDATE media_people SET tagged_at = (SELECT imported_at FROM media WHERE id = media_id);
     """,
+    # 11 - how much space Clean up saves. A trashed item remembers the Clean up category it
+    # was removed from (NULL: trashed by hand) and, for a crop that replaced it, the size of
+    # the edited copy kept instead. Every permanently deleted file leaves a row in ``freed``,
+    # which outlives the media row.
+    """
+    ALTER TABLE media ADD COLUMN trash_reason TEXT;
+    ALTER TABLE media ADD COLUMN trash_replacement_size INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE freed (
+        id               INTEGER PRIMARY KEY,
+        purged_at        TEXT NOT NULL,
+        reason           TEXT,
+        kind             TEXT NOT NULL,
+        size             INTEGER NOT NULL,
+        replacement_size INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX freed_reason ON freed (reason);
+    """,
 ]
 
 

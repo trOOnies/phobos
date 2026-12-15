@@ -586,6 +586,11 @@ body.closed { background: radial-gradient(ellipse at 50% 30%, #2a1424, #0b0910 7
 .hbar-track { height: 10px; }
 .hbar-fill { display: block; height: 100%; background: var(--chart); border-radius: 0 4px 4px 0; }
 .hbar-value { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Space saved: freed for good, then (lighter, same hue) what still waits in the Trash */
+.hbars.savings .hbar-track { display: flex; }
+.hbars.savings .hbar-fill { border-radius: 0; }
+.hbars.savings .hbar-fill:last-child { border-radius: 0 4px 4px 0; }
+.hbars.savings .hbar-fill.pending { background: color-mix(in srgb, var(--chart) 40%, transparent); }
 
 /* ------------------------------------------------------------------ cleanup */
 
