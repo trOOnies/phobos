@@ -51,11 +51,10 @@
   </svg>
 
   <header class="topbar">
-    <a class="brand" href="#/library" aria-label="Phobos home">
+    <a class="brand" href="#/library" data-nav="library" aria-label="Phobos: your library" title="Your library">
       <img src="/static/favicon.svg" alt="" width="26" height="26"><span>Phobos</span>
     </a>
     <nav class="nav" aria-label="Sections">
-      <a href="#/library" data-nav="library"><svg><use href="#i-photos"/></svg><span>Library</span></a>
       <a href="#/favorites" data-nav="favorites"><svg><use href="#i-heart"/></svg><span>Favorites</span></a>
       <a href="#/albums" data-nav="albums"><svg><use href="#i-album"/></svg><span>Albums</span></a>
       <a href="#/people" data-nav="people"><svg><use href="#i-people"/></svg><span>People</span></a>
@@ -266,7 +265,8 @@
               <li>Open <a href="#/import">Import</a> (top right).</li>
               <li>Click <strong>Choose folder</strong> and pick a folder with pictures, or paste its
                 path from Windows Explorer. You can also drag photos straight onto the page.</li>
-              <li>That's it! Your photos and videos appear under <a href="#/library">Library</a>, sorted by the date they were taken.</li>
+              <li>That's it! Your photos and videos appear in your <a href="#/library">Library</a>, sorted by the date they were taken.
+                Click the Phobos moon in the top left corner to get back to it from anywhere.</li>
             </ol>
             <p>Phobos <strong>copies</strong> your files &ndash; the originals are never moved or changed.
               If you import the same photo twice, Phobos notices and skips the copy.</p>
