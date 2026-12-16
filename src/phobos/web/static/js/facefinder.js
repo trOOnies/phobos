@@ -4,10 +4,10 @@
 // "Faces to name".
 
 import { api } from "./api.js";
+import { followJob, toastLink } from "./jobtoast.js";
 import { invalidatePeople, pickPerson } from "./people.js";
-import { button, h, icon, plural, progressBar, toast, toastError } from "./ui.js";
+import { button, h, icon, plural, toast, toastError } from "./ui.js";
 
-const POLL_MS = 1000;
 const PAGE = 120;
 
 let detectors = { faces: false, unknownId: null };
@@ -42,42 +42,13 @@ export async function resumeFaceJobs() {
   } catch { /* nothing to resume */ }
 }
 
-const following = new Set();
-
 /** A progress message while the job runs, then what it found, with a link to name them. */
 function follow(job) {
-  if (following.has(job.id)) return;
-  following.add(job.id);
-  const bar = progressBar("Finding faces", null);
-  const text = h("span");
-  const show = (j) => {
-    text.textContent = `Finding faces · ${j.path}${j.total ? ` · ${j.processed.toLocaleString()} of ${plural(j.total, "photo")}` : ""}`;
-    bar.set(j.status === "running" && j.total ? j.processed / j.total : null);
-  };
-  show(job);
-  const el = toast(h("span.task-toast", {}, text, bar.el), {
-    timeout: 0, action: "Cancel",
-    onAction: () => api.post(`/api/jobs/${job.id}/cancel`).catch(toastError),
+  followJob(job, {
+    label: "Finding faces",
+    progress: (j) => `Finding faces · ${j.path}${j.total ? ` · ${j.processed.toLocaleString()} of ${plural(j.total, "photo")}` : ""}`,
+    done: finished,
   });
-  const poll = async () => {
-    let j;
-    try {
-      j = await api.get(`/api/jobs/${job.id}`);
-    } catch {
-      following.delete(job.id);
-      el.remove(); // the server went away (Exit) or forgot the job
-      return;
-    }
-    if (!j.finished_at) {
-      if (el.isConnected) show(j);
-      setTimeout(poll, POLL_MS);
-      return;
-    }
-    following.delete(job.id);
-    el.remove();
-    finished(j);
-  };
-  setTimeout(poll, POLL_MS);
 }
 
 function finished(job) {
@@ -93,15 +64,7 @@ function finished(job) {
     return;
   }
   // The link to name them: Unknown's page.
-  const link = h("a", {
-    href: `#/people/${job.unknown_person_id}`, text: "Name them",
-    onclick: (e) => {
-      e.currentTarget.closest(".toast")?.remove();
-      const viewer = document.getElementById("viewer");
-      if (viewer.open) viewer.close();
-    },
-  });
-  toast([`${what}. `, link], { timeout: 20000 });
+  toast([`${what}. `, toastLink(`#/people/${job.unknown_person_id}`, "Name them")], { timeout: 20000 });
 }
 
 // ------------------------------------------------------------------ faces to name
