@@ -475,6 +475,7 @@ dialog.wide { width: min(640px, calc(100vw - 32px)); }
 .album-hint { font-size: .9rem; }
 .album-choices button > span { flex: 1; min-width: 0; }
 .album-choices button > svg { color: var(--accent); }
+.album-matches { max-height: none; margin-top: -6px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius); }
 
 /* ------------------------------------------------------------------ help */
 

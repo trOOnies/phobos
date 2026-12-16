@@ -157,11 +157,12 @@
   <dialog id="album-picker" closedby="any" aria-labelledby="album-picker-title">
     <form method="dialog" class="dialog-body">
       <h2 id="album-picker-title">Add to album</h2>
-      <p class="album-hint">A photo or video can be in as many albums as you like &ndash; it's still stored only once.</p>
+      <p class="album-hint">Media can be in as many albums as you like &ndash; it's still stored only once.</p>
       <div class="album-choices" id="album-choices"></div>
       <label class="new-album"><span>Or create a new album</span>
-        <input id="album-new-name" placeholder="Album name" autocomplete="off" maxlength="200">
+        <input id="album-new-name" placeholder="Album name" autocomplete="off" maxlength="200" aria-controls="album-matches">
       </label>
+      <div class="album-choices album-matches" id="album-matches" role="group" aria-label="Albums with this name" hidden></div>
       <div class="dialog-actions">
         <button value="" class="btn" formnovalidate>Cancel</button>
         <button value="new" class="btn primary" id="album-new-btn">Create &amp; add</button>
@@ -277,6 +278,7 @@
             <h2 tabindex="-1">Getting started</h2>
             <p>Phobos keeps your photos and videos organised on your own computer. Nothing is uploaded
               to the internet &ndash; it all stays with you.</p>
+            <p><strong>Media</strong> means a photo or a video &ndash; Phobos uses the word for either kind.</p>
             <ol>
               <li>Open <a href="#/import">Import</a> (top right).</li>
               <li>Click <strong>Choose folder</strong> and pick a folder with pictures, or paste its
@@ -306,11 +308,13 @@
           <section class="card help-page" data-topic="albums">
             <h2 tabindex="-1">Albums</h2>
             <ul>
-              <li>Select photos and click <strong>Add to album</strong> (or press <kbd>A</kbd> in the viewer).</li>
+              <li>Select media and click <strong>Add to album</strong> (or press <kbd>A</kbd> in the viewer).</li>
+              <li>Pick an album from the list, or type a name to create a new one. While you type, albums
+                with a matching name show up under the name &ndash; click one to add to it instead of making a new album.</li>
               <li>Once something is in an album, it moves out of the <strong>Library</strong> tab,
                 so the Library only shows what's still unsorted.</li>
               <li>Want to see everything anyway? Turn on <strong>Show items in albums</strong> at the top of the Library.</li>
-              <li>A photo can be in <strong>several albums</strong> at once. It's still a single file &ndash; no extra disk space used.</li>
+              <li>Media can be in <strong>several albums</strong> at once. It's still a single file &ndash; no extra disk space used.</li>
               <li>Deleting an album never deletes its photos: they go back to the Library.</li>
               <li>Click the <strong>heart</strong> on an album to make it a favorite. Favorite albums are listed first.</li>
             </ul>

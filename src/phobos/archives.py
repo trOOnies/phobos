@@ -6,7 +6,7 @@ download), so they are treated as hostile:
 * Entry names are never used as paths. Each photo is streamed into a fresh
   random file name in Phobos' scratch folder (only its extension is kept), so a
   ``../../etc/passwd`` or absolute name can't write outside it ("zip slip").
-* Only supported photo/video entries are read; symlinks, encrypted entries and
+* Only supported media entries are read; symlinks, encrypted entries and
   zips inside the zip are refused (no recursion, so no nested zip bombs).
 * Zip bombs: an archive may hold at most :data:`MAX_MEMBERS` entries and
   :data:`MAX_TOTAL_SIZE` of media; one entry at most :data:`MAX_MEMBER_SIZE`, and

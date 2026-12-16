@@ -18,14 +18,18 @@ was taken.
 
 Your original files are never moved or changed. Phobos keeps its own organised copy.
 
+Throughout Phobos and this guide, **media** means a photo or a video: either kind of file it keeps.
+
 ## What you can do
 
 - 🖼️ **Browse everything in one place**: your whole library, newest first, grouped by month.
   Jump back to any year in one click, and switch between all items, only photos or only videos.
 - 🔍 **Look closer**: open any photo or video full screen and flip through with the arrow keys.
 - ❤️ **Favorites, albums and tags**: keep your best shots handy and group trips, birthdays or
-  anything you like. A photo can be in several albums without taking up extra space, and
+  anything you like. Media can be in several albums without taking up extra space, and
   once it's in an album it leaves the main Library so you can see what's left to sort.
+  While you type a new album's name, albums with a matching name show up so you can add to
+  one of them instead.
 - 📍 **Places**: photos and videos with GPS get a place name (city, region, country), looked
   up on your own computer. Show only one country or city, or type a place in by hand.
 - 🧑‍🤝‍🧑 **People & pets**: draw a box around a face in a photo and say who it is – any name

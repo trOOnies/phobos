@@ -328,7 +328,7 @@ class JobManager:
         except (archives.ArchiveError, OSError) as exc:
             log.warning("zip %s refused: %s", path, exc)
             return [ImportResult("error", shown_as or path.name, message=str(exc))]
-        log.info("zip %s: %d photos/videos, %d refused", path, len(members), len(refused))
+        log.info("zip %s: %d media files, %d refused", path, len(members), len(refused))
         return [*members, *(ImportResult("error", r.label, message=r.reason) for r in refused)]
 
     def _run_rescan(self, job: Job, conn: sqlite3.Connection) -> None:

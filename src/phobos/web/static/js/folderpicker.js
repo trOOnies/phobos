@@ -55,7 +55,7 @@ function render(data) {
     : [h("li.fp-empty", { text: "No subfolders" })]));
   list.scrollTop = 0;
 
-  const bits = [data.media_files ? `${plural(data.media_files, "photo/video file")} directly in this folder` : "No photos or videos directly in this folder"];
+  const bits = [data.media_files ? `${plural(data.media_files, "media file")} directly in this folder` : "No media directly in this folder"];
   if (data.dirs.length) bits.push(`${plural(data.dirs.length, "subfolder")}${data.truncated ? " (list truncated)" : ""}`);
   if (data.inside_library) {
     status.className = "fp-status warn";

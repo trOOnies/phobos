@@ -650,22 +650,43 @@ listen(document.querySelector('[data-sel="clear"]'), "click", () => current.grid
 
 // ------------------------------------------------------------------ album picker
 
+const ALBUM_MATCHES = 5;
+
 /** @param {{contains?: number[]}} opts  albums the item is already in (marked, not hidden) */
 async function pickAlbum({ contains = [] } = {}) {
   const d = document.getElementById("album-picker");
   const list = d.querySelector("#album-choices");
+  const matches = d.querySelector("#album-matches");
   const nameInput = d.querySelector("#album-new-name");
+  const newBtn = d.querySelector("#album-new-btn");
   const albums = await api.get("/api/albums");
   const already = new Set(contains);
-  nameInput.value = "";
-  list.replaceChildren(...albums.map((a) => h("button", { type: "submit", value: `a:${a.id}` },
+  const row = (a) => h("button", { type: "submit", value: `a:${a.id}` },
     a.cover_id ? h("img", { src: `/api/media/${a.cover_id}/thumb`, alt: "" }) : h("span.ph"),
     h("span", {}, h("strong", { text: a.name }),
       h("small", { text: plural(a.count, "item") + (already.has(a.id) ? " · already in here" : "") })),
-    already.has(a.id) ? icon("check") : null)));
-  // Roving tabindex: only one album is a Tab stop, so Tab jumps to the name field; arrows move between albums.
-  list.querySelectorAll("button").forEach((b, i) => { b.tabIndex = i ? -1 : 0; });
+    already.has(a.id) ? icon("check") : null);
+  nameInput.value = "";
+  list.replaceChildren(...albums.map(row));
+  rovingTabs(list);
   if (!albums.length) list.append(h("p", { text: "No albums yet - create one below." }));
+
+  // Like a search box: albums whose name has what's typed so far show under the name field,
+  // and picking one adds to it instead of creating a new album.
+  const showMatches = () => {
+    const q = nameInput.value.trim().toLocaleLowerCase();
+    const found = q ? albums.filter((a) => a.name.toLocaleLowerCase().includes(q)) : [];
+    // The album with exactly this name first, then the ones that start with it.
+    const rank = (a) => { const n = a.name.toLocaleLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : 2; };
+    found.sort((a, b) => rank(a) - rank(b));
+    matches.replaceChildren(...found.slice(0, ALBUM_MATCHES).map(row));
+    rovingTabs(matches);
+    matches.hidden = !found.length;
+    newBtn.textContent = found.some((a) => rank(a) === 0) ? "Add" : "Create & add";
+  };
+  nameInput.oninput = showMatches;
+  showMatches();
+
   const result = new Promise((resolve) => d.addEventListener("close", () => {
     const v = d.returnValue;
     d.returnValue = "";
@@ -678,32 +699,49 @@ async function pickAlbum({ contains = [] } = {}) {
   const name = nameInput.value.trim();
   if (value !== "new" || !name) return null;
   // Typing the name of an existing album adds to it instead of creating a twin.
-  return albums.find((a) => a.name.toLowerCase() === name.toLowerCase())
+  return albums.find((a) => a.name.toLocaleLowerCase() === name.toLocaleLowerCase())
     ?? { ...(await api.post("/api/albums", { name })), created: true };
 }
 
+// Roving tabindex: only one album of a list is a Tab stop; arrows move between albums.
+function rovingTabs(list) {
+  list.querySelectorAll("button").forEach((b, i) => { b.tabIndex = i ? -1 : 0; });
+}
+
 // Enter in the name field would "submit" with the form's first submit button - the first album.
-// Create the album instead, and do nothing while the name is blank.
+// Create the album instead, and do nothing while the name is blank. Down arrow goes to the matches.
 listen(document.getElementById("album-new-name"), "keydown", (e) => {
+  if (e.key === "ArrowDown") {
+    const first = document.querySelector("#album-matches:not([hidden]) button");
+    if (first) { e.preventDefault(); first.focus(); }
+    return;
+  }
   if (e.key !== "Enter" || e.isComposing) return;
   e.preventDefault();
   if (e.currentTarget.value.trim()) document.getElementById("album-picker").close("new");
 });
 
-listen(document.getElementById("album-choices"), "keydown", (e) => {
-  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-  if (!step && e.key !== "Home" && e.key !== "End") return;
-  const buttons = [...e.currentTarget.querySelectorAll("button")];
-  const i = buttons.indexOf(e.target.closest("button"));
-  if (i < 0) return;
-  e.preventDefault(); // keep the list from scrolling on its own
-  const next = buttons[e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1
-    : Math.min(Math.max(i + step, 0), buttons.length - 1)];
-  buttons[i].tabIndex = -1;
-  next.tabIndex = 0;
-  next.focus();
-  next.scrollIntoView({ block: "nearest" });
-});
+for (const id of ["album-choices", "album-matches"]) {
+  listen(document.getElementById(id), "keydown", (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step && e.key !== "Home" && e.key !== "End") return;
+    const buttons = [...e.currentTarget.querySelectorAll("button")];
+    const i = buttons.indexOf(e.target.closest("button"));
+    if (i < 0) return;
+    e.preventDefault(); // keep the list from scrolling on its own
+    // Up from the first match goes back to the name field.
+    if (id === "album-matches" && i === 0 && e.key === "ArrowUp") {
+      document.getElementById("album-new-name").focus();
+      return;
+    }
+    const next = buttons[e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1
+      : Math.min(Math.max(i + step, 0), buttons.length - 1)];
+    buttons[i].tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus();
+    next.scrollIntoView({ block: "nearest" });
+  });
+}
 
 // ------------------------------------------------------------------ viewer
 
