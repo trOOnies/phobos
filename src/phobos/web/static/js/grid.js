@@ -240,10 +240,11 @@ export class MediaGrid {
   }
 
   #tile(item) {
-    const label = `${item.kind === "video" ? "Video" : "Photo"} ${item.original_name}, ${item.taken_at.replace("T", " ")}`;
+    const label = `${item.kind === "video" ? "Video" : "Photo"} ${item.original_name}${item.format ? ` (${item.format})` : ""}, ${item.taken_at.replace("T", " ")}`;
     return h("button.tile", { type: "button", dataset: { id: item.id }, "aria-label": label, "aria-pressed": "false" },
       h("img", { src: item.thumb_url, alt: "", loading: "lazy", decoding: "async" }),
       h("span.check", {}, icon("check")),
+      item.format ? h("span.format", { text: item.format, title: `${item.format} file` }) : null,
       item.favorite ? h("span.fav", {}, icon("heart")) : null,
       item.kind === "video" ? h("span.badge", {}, icon("play"), formatDuration(item.duration)) : null);
   }

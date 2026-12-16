@@ -2,13 +2,14 @@
 //
 // Routes: #/library  #/favorites  #/albums  #/albums/<id>  #/people  #/people/<id>  #/trash
 //         #/import  #/metrics  #/help  #/help/<topic>
-// Grid routes accept ?q=<text>&tag=<name>&country=<name>&city=<name>; the library also
+// Grid routes accept ?q=<text>&tag=<name>&country=<name>&city=<name>&format=<name>; the library also
 // ?kind=image|video.
 // The old #/photos and #/videos routes still work (they open the library).
 
 import { api } from "./api.js";
+import { canConvert, convertItems, formatFilter, resumeConversions, setConversions } from "./convert.js";
 import { exitApp } from "./exit.js";
-import { canFindFaces, facesToName, findFaces, loadDetectors, resumeFaceJobs } from "./facefinder.js";
+import { canFindFaces, facesToName, findFaces, resumeFaceJobs, setDetectors } from "./facefinder.js";
 import { MediaGrid } from "./grid.js";
 import { filesFromDrop, renderImport, uploader } from "./importer.js";
 import { renderMetrics } from "./metrics.js";
@@ -89,8 +90,9 @@ async function render() {
   const tag = route.params.get("tag") || undefined;
   const country = route.params.get("country") || undefined;
   const city = route.params.get("city") || undefined;
-  const search = { q, tag, country, city };
-  const searching = q || tag || country || city;
+  const format = route.params.get("format") || undefined;
+  const search = { q, tag, country, city, format };
+  const searching = q || tag || country || city || format;
   try {
     switch (route.name) {
       case "favorites":
@@ -148,6 +150,7 @@ function makeGrid(filter, empty, ctx) {
 const searchMeta = (filter) => [
   filter.q ? `matching “${filter.q}”` : "",
   filter.country || filter.city ? `in ${shortPlace(filter)}` : "",
+  filter.format ? `· ${filter.format.toUpperCase()} only` : "",
 ].filter(Boolean).join(" ");
 
 async function libraryView({ title, filter, ctx, empty, head = [], afterTitle = null, extra = null, albumToggle = false, kindFilter = false, places = false, onTotal }) {
@@ -162,7 +165,8 @@ async function libraryView({ title, filter, ctx, empty, head = [], afterTitle = 
     h("div", {},
       h("div.page-head", {}, ...head, h("h1", { text: title }), afterTitle, meta,
         h("div.actions", {}, kindFilter ? kindSwitch(filter.kind) : null,
-          places ? placeFilter(filter, (p) => navigateWithParams(p)) : null, toggle, clear)),
+          places ? placeFilter(filter, (p) => navigateWithParams(p)) : null,
+          places ? formatFilter(filter.format, (format) => navigateWithParams({ format })) : null, toggle, clear)),
       extra, grid.el),
     rail);
   view.replaceChildren(page);
@@ -410,7 +414,7 @@ async function personView(personId, search) {
   await libraryView({
     title: person.name, filter: { person: personId, ...search }, ctx: "person", places: true,
     head: [back, avatar].filter(Boolean),
-    empty: search.q || search.tag || search.country || search.city ? emptyState("search", "No matches.")
+    empty: search.q || search.tag || search.country || search.city || search.format ? emptyState("search", "No matches.")
       : emptyState(kindIcon(person.kind), `No photos of ${person.name} yet. Open a photo and press T to draw a box around their face.`),
     // "You" is built in: it can't be renamed or removed (but its photo can change).
     extra: h("div.row", { style: "margin-bottom:14px" }, kind, cover, person.is_self ? null : edit, person.is_self ? null : del),
@@ -425,7 +429,7 @@ async function personView(personId, search) {
 async function unknownView(person, search) {
   const back = h("a.icon-btn", { href: "#/people", "aria-label": "Everyone", title: "Everyone" }, icon("left"));
   const kind = h("span.kind-pill", {}, icon("face"), h("span", { text: "Person or pet, not named yet" }));
-  const searching = search.q || search.tag || search.country || search.city;
+  const searching = search.q || search.tag || search.country || search.city || search.format;
   const how = canFindFaces()
     ? "Select photos (or open an album) and choose “Find faces”: the faces found wait here for you to name them."
     : "Faces found by a face detector wait here to be named. Set one up in the config (detectors: faces) to use it.";
@@ -559,6 +563,11 @@ function gridActions(grid, sel) {
       render(); // filters and the place menu change
     }),
   );
+  if (canConvert(items)) {
+    actions.push(action("Convert", { icon: "convert", title: "Save these in another file format (the originals go to the Trash)" }, async () => {
+      if (await convertItems(items)) grid.clearSelection();
+    }));
+  }
   const photos = items.filter((i) => i.kind === "image").map((i) => i.id);
   if (canFindFaces() && photos.length) {
     actions.push(action("Find faces", { icon: "face", title: "Find the faces in these photos and tag them Unknown, to name them later" }, async () => {
@@ -766,6 +775,11 @@ listen(window, "phobos:library-changed", () => {
   if (["library", "photos", "videos", "favorites"].includes(parseRoute().name) && !current.grid?.selecting) render();
 });
 listen(window, "hashchange", render);
+// A conversion finished: the converted copies take the originals' places.
+listen(window, "phobos:converted", () => {
+  invalidatePeople();
+  if (current.grid && !current.grid.selecting) render();
+});
 // A face-finding job finished: People and Unknown's page show what it found.
 listen(window, "phobos:faces-found", () => {
   if (parseRoute().name === "people" && !current.grid?.selecting) render();
@@ -777,8 +791,12 @@ listen(document.getElementById("exit-btn"), "click", () => exitApp(() => {
   dispose(); // stops the current view's timers (e.g. import progress polling)
   app.abort();
 }));
-// The actions offered depend on whether a face detector is set up.
-loadDetectors().finally(() => {
+// The actions offered depend on what this computer can do (a face detector, converting).
+api.get("/api/info").then((info) => {
+  setDetectors(info);
+  setConversions(info);
+}).catch(() => { /* those actions stay off */ }).finally(() => {
   render();
   resumeFaceJobs();
+  resumeConversions();
 });

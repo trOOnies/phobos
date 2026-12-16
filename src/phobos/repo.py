@@ -83,6 +83,8 @@ class MediaFilter:
     q: str | None = None
     date_from: str | None = None  # inclusive, ISO date/datetime
     date_to: str | None = None  # exclusive
+    # a file format: its extensions, e.g. (".jpg", ".jpeg")
+    exts: tuple[str, ...] = ()
 
     def where(self) -> tuple[str, list[Any]]:
         clauses = ["m.deleted_at IS NOT NULL" if self.trash else "m.deleted_at IS NULL"]
@@ -135,6 +137,9 @@ class MediaFilter:
                     "WHERE mp.media_id = m.id AND p.name LIKE ? ESCAPE '\\'))"
                 )
                 params.extend([like] * 10)
+        if self.exts:
+            clauses.append("(" + " OR ".join(["lower(m.rel_path) LIKE ?"] * len(self.exts)) + ")")
+            params.extend(f"%{ext}" for ext in self.exts)
         if self.date_from:
             clauses.append("m.taken_at >= ?")
             params.append(self.date_from)
@@ -411,6 +416,21 @@ def list_places(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         if r["city"]:
             c["cities"].append({"city": r["city"], "region": r["region"], "count": r["count"]})
     return sorted(countries.values(), key=lambda c: (-c["count"], c["country"].casefold()))
+
+
+def extension_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many items (not in the trash) have each file extension (".jpg": 120...)."""
+    counts: dict[str, int] = {}
+    # Grouping on the name's last 5 characters keeps it to a few rows; any extension
+    # Phobos takes fits in them.
+    for tail, n in conn.execute(
+        "SELECT lower(substr(rel_path, -5)) AS tail, COUNT(*) FROM media "
+        "WHERE deleted_at IS NULL GROUP BY tail"
+    ):
+        dot = tail.rfind(".")
+        if dot >= 0:
+            counts[tail[dot:]] = counts.get(tail[dot:], 0) + n
+    return counts
 
 
 # --------------------------------------------------------------------------- people & pets

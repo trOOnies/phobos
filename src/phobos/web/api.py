@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from phobos import __version__, analysis, detect, repo
+from phobos import __version__, analysis, detect, formats, repo
 from phobos.jobs import JobManager
 from phobos.library import EditError, Library
 from phobos.paths import browse_roots, list_folder, normalize_input_path, to_windows_path
@@ -85,11 +85,18 @@ def media_filter(
     q: str | None = None,
     date_from: Annotated[str | None, Query(alias="from")] = None,
     date_to: Annotated[str | None, Query(alias="to")] = None,
+    file_format: Annotated[str | None, Query(alias="format")] = None,  # e.g. HEIC
 ) -> repo.MediaFilter:
+    exts: tuple[str, ...] = ()
+    if _clean(file_format):
+        fmt = formats.find(file_format)  # type: ignore[arg-type]
+        if fmt is None:
+            raise HTTPException(422, f"unknown format {file_format!r}")
+        exts = fmt.exts
     return repo.MediaFilter(
         trash=trash, kind=kind, favorite=favorite, album_id=album, in_album=in_album, tag=tag,
         person_id=person, country=_clean(country), city=_clean(city), q=_clean(q),
-        date_from=date_from, date_to=date_to,
+        date_from=date_from, date_to=date_to, exts=exts,
     )  # fmt: skip
 
 
@@ -103,8 +110,11 @@ FilterDep = Annotated[repo.MediaFilter, Depends(media_filter)]
 def serialize(item: dict[str, Any]) -> dict[str, Any]:
     v = item["sha256"][:12]
     base = f"/api/media/{item['id']}"
+    fmt = formats.format_of(item["rel_path"])
     return {
         **item,
+        # the file's format, e.g. "HEIC" (from its extension)
+        "format": fmt.name if fmt else Path(item["rel_path"]).suffix.lstrip(".").upper(),
         "thumb_url": f"{base}/thumb?v={v}",
         "preview_url": f"{base}/preview?v={v}" if item["kind"] == "image" else f"{base}/original",
         "original_url": f"{base}/original",
@@ -152,6 +162,11 @@ def info(library: LibraryDep, conn: ConnDep) -> dict[str, Any]:
         # what the detection servers set up in the config can find (e.g. ["faces"])
         "detectors": sorted(s.detectors),
         "unknown_person_id": repo.unknown_person_id(conn),
+        # the formats photos and videos can be converted to on this computer
+        "conversions": {
+            "image": list(formats.image_targets()),
+            "video": [t.name for t in formats.video_targets(s.ffmpeg)],
+        },
     }
 
 
@@ -498,6 +513,49 @@ def run_analysis(library: LibraryDep) -> dict[str, Any]:
 @router.get("/tags")
 def tags(conn: ConnDep) -> list[dict[str, Any]]:
     return repo.list_tags(conn)
+
+
+# --------------------------------------------------------------------------- formats
+
+
+@router.get("/formats")
+def list_formats(conn: ConnDep) -> list[dict[str, Any]]:
+    """The file formats in the library (not the trash), most items first, for the filter."""
+    counts: dict[str, dict[str, Any]] = {}
+    for ext, n in repo.extension_counts(conn).items():
+        fmt = formats.format_of(f"x{ext}")
+        name, kind = (fmt.name, fmt.kind) if fmt else (ext.lstrip(".").upper(), None)
+        entry = counts.setdefault(name, {"name": name, "kind": kind, "count": 0})
+        entry["count"] += n
+    return sorted(counts.values(), key=lambda f: (f["kind"] != "image", -f["count"], f["name"]))
+
+
+class ConvertIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=20000)
+    to: str = Field(min_length=1, max_length=10)  # a format, e.g. "WebP" or "MP4"
+
+
+@router.post("/jobs/convert", status_code=202)
+def start_convert_job(
+    body: ConvertIn, conn: ConnDep, jobs: JobsDep, library: LibraryDep
+) -> dict[str, Any]:
+    """Convert the photos (or videos) among ``ids`` to another format, in the background.
+    Each original goes to the trash; items already in that format are left alone."""
+    fmt = formats.find(body.to)
+    can = {
+        "image": formats.image_targets(),
+        "video": [t.name for t in formats.video_targets(library.settings.ffmpeg)],
+    }
+    if fmt is None or fmt.name not in can[fmt.kind]:
+        raise HTTPException(422, f"Phobos can't convert to {body.to} on this computer.")
+    items = [
+        m for m in (repo.get_media(conn, i) for i in dict.fromkeys(body.ids))
+        if m and not m["deleted_at"] and m["kind"] == fmt.kind
+    ]  # fmt: skip
+    if not items:
+        what = "photos" if fmt.kind == "image" else "videos"
+        raise HTTPException(422, f"There are no {what} to convert to {fmt.name}.")
+    return jobs.submit_convert(items, fmt.name).as_dict()
 
 
 # --------------------------------------------------------------------------- places

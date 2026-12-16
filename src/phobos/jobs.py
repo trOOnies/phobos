@@ -1,11 +1,11 @@
-"""Background jobs (folder imports, library rescans and finding faces).
+"""Background jobs (folder imports, library rescans, finding faces and converting).
 
 Jobs run one at a time on a dedicated thread; each job fans files out to a
 small worker pool (hashing, metadata and thumbnails are I/O- and C-bound, so
 threads parallelise well). Live progress lives in memory; every run is also
 written to the ``imports`` table (folder, counts, outcome, and the duplicates it
 found) and to the log, so the import history survives restarts. Finding faces isn't
-an import: it only goes to the log.
+an import, and neither is converting: they only go to the log.
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from phobos import repo
+from phobos import formats, repo
 from phobos.detect import DetectorUnavailable
-from phobos.library import ImportResult, Library
+from phobos.library import EditError, ImportResult, Library
 from phobos.repo import now_iso
 
 log = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ JobFn = Callable[[sqlite3.Connection], None]
 
 @dataclass
 class Job:
-    kind: str  # import | rescan | faces
+    kind: str  # import | rescan | faces | convert
     path: str
     recursive: bool = True
     import_id: int | None = None  # row in the ``imports`` history table
@@ -54,6 +54,11 @@ class Job:
     faces: int = 0
     with_faces: int = 0
     unknown_person_id: int | None = None
+    # convert: the format, how many were converted, and their sizes before and after
+    target: str | None = None
+    converted: int = 0
+    size_before: int = 0
+    size_after: int = 0
     errors: list[dict[str, str]] = field(default_factory=list)
     message: str = ""
     created_at: str = field(default_factory=now_iso)
@@ -122,6 +127,14 @@ class JobManager:
             job, lambda conn: self._run_faces(job, conn, items, again), history=False
         )
 
+    def submit_convert(self, items: list[dict[str, Any]], target: str) -> Job:
+        """Convert these photos or videos to ``target`` (e.g. "WebP"); each original goes
+        to the trash once its copy is saved."""
+        what = "photo" if items and items[0]["kind"] == "image" else "video"
+        label = f"{len(items)} {what}{'s' * (len(items) != 1)} to {target}"
+        job = Job(kind="convert", path=label, total=len(items), target=target)
+        return self._submit(job, lambda conn: self._run_convert(job, items), history=False)
+
     def fill_places(self) -> None:
         """Name the places of older GPS-tagged items, on the job thread (after any import)."""
 
@@ -176,7 +189,12 @@ class JobManager:
             finally:
                 job.finished_at = now_iso()
                 self._save(conn, job, finished=True)
-                if job.kind == "faces":
+                if job.kind == "convert":
+                    log.info(
+                        "converting %s: %s - %d converted, %d skipped, %d failed",
+                        job.status, job.path, job.converted, job.skipped, job.failed,
+                    )  # fmt: skip
+                elif job.kind == "faces":
                     log.info(
                         "finding faces %s: %s - %d faces in %d of %d photos, %d skipped, "
                         "%d failed", job.status, job.path, job.faces, job.with_faces,
@@ -302,6 +320,58 @@ class JobManager:
             job.processed += 1
         if job.status != "failed":
             job.message = faces_message(job)
+
+    def _run_convert(self, job: Job, items: list[dict[str, Any]]) -> None:
+        job.status = "running"
+        assert job.target
+        for item in items:
+            if job.cancel_requested:
+                job.status = "cancelled"
+                break
+            try:
+                result = self.library.convert(item, job.target)
+            except Exception as exc:
+                job.failed += 1
+                if not isinstance(exc, EditError):
+                    log.exception("converting %s failed", item["rel_path"])
+                if len(job.errors) < MAX_REPORTED_ERRORS:
+                    job.errors.append({"file": item["original_name"], "error": str(exc)})
+            else:
+                if result.status == "skipped":
+                    job.skipped += 1
+                else:
+                    job.converted += 1
+                    job.size_before += result.size_before
+                    job.size_after += result.size_after
+            job.processed += 1
+        job.message = convert_message(job)
+
+
+def _mb(size: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024  # type: ignore[assignment]
+    return ""  # pragma: no cover
+
+
+def convert_message(job: Job) -> str:
+    """What a conversion did, for the toast when it's done."""
+    n = job.converted
+    fmt = formats.find(job.target or "")
+    word = "video" if fmt and fmt.kind == "video" else "photo"
+    if n:
+        out = (
+            f"Converted {n} {word}{'s' * (n != 1)} to {job.target} "
+            f"({_mb(job.size_before)} → {_mb(job.size_after)}). "
+            f"The original{'s are' if n != 1 else ' is'} in the Trash"
+        )
+    else:
+        out = "Nothing was converted"
+    extra = [f"{job.skipped} already {job.target}"] if job.skipped else []
+    if job.failed:
+        extra.append(f"{job.failed} failed")
+    return out + (f" ({', '.join(extra)})" if extra else "")
 
 
 def faces_message(job: Job) -> str:

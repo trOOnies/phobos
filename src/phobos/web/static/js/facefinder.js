@@ -12,13 +12,9 @@ const PAGE = 120;
 
 let detectors = { faces: false, unknownId: null };
 
-/** Ask the server what it can find (call once at startup; canFindFaces() is false until then). */
-export async function loadDetectors() {
-  try {
-    const info = await api.get("/api/info");
-    detectors = { faces: info.detectors.includes("faces"), unknownId: info.unknown_person_id };
-  } catch { /* stays off */ }
-  return detectors;
+/** What the server can find, from /api/info (canFindFaces() is false until this is called). */
+export function setDetectors(info) {
+  detectors = { faces: info.detectors.includes("faces"), unknownId: info.unknown_person_id };
 }
 
 export const canFindFaces = () => detectors.faces;

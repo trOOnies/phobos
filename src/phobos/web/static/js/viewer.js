@@ -356,6 +356,7 @@ export class Viewer {
     const rows = [
       ["Taken", `${formatDateTime(item.taken_at)}${item.taken_at_source === "exif" || item.taken_at_source === "video" ? "" : ` (from ${item.taken_at_source})`}`],
       ["File", item.original_name],
+      item.format ? ["Format", `${item.format} · ${item.mime}`] : null,
       ["Size", `${item.width && item.height ? `${item.width} × ${item.height} · ` : ""}${formatBytes(item.size)}`],
       item.duration ? ["Length", formatDuration(item.duration)] : null,
       item.camera_model || item.camera_make ? ["Camera", [item.camera_make, item.camera_model].filter(Boolean).join(" ")] : null,

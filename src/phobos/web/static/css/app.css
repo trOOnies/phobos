@@ -870,3 +870,22 @@ body.closed { background: radial-gradient(ellipse at 50% 30%, #2a1424, #0b0910 7
 @media (hover: none) { .face-open, .face-dismiss { opacity: 1; } }
 @media (hover: hover) { .face-dismiss:hover { color: var(--danger); border-color: var(--danger); }
   .face-open:hover { color: var(--accent); border-color: var(--accent); } }
+
+/* ------------------------------------------------------------------ file formats */
+
+/* Every tile says its format in the top right corner (JPEG, HEIC, MOV...). */
+.tile .format { position: absolute; right: 6px; top: 6px; padding: 1px 6px; border-radius: 6px;
+  background: #000a; color: #fff; font-size: .7rem; font-weight: 600; letter-spacing: .03em;
+  line-height: 1.5; pointer-events: none; }
+.format-filter select { max-width: 160px; }
+
+.convert-rows { display: grid; gap: 10px; }
+.dialog-body label.convert-row { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--border);
+  border-radius: var(--radius); }
+.dialog-body label.convert-row > span:first-child { color: var(--text); font-size: .95rem; }
+.convert-to { display: flex; align-items: center; gap: 10px; }
+.dialog-body .convert-to span { font-size: .95rem; }
+.convert-to select { flex: 1; min-block-size: 36px; padding: 0 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface); }
+.convert-row small { color: var(--muted); }
+.dialog-body p.convert-note { font-size: .88rem; white-space: normal; }

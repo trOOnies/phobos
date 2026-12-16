@@ -35,6 +35,10 @@ Your original files are never moved or changed. Phobos keeps its own organised c
 - 🔎 **Search** by file name, description, place, person, tag, camera or date (try `2023-07`).
 - ✂️ **Crop and rotate photos**: drag a box, pick a shape like Square or 16:9, turn or flip the
   photo, straighten a crooked horizon, or let Phobos trim the black borders around screenshots for you. Your original is kept in the Trash, just in case.
+- 🔁 **File formats**: every photo and video shows its format (JPEG, HEIC, MOV...), and you can
+  show just one format. Select some and **Convert** them: photos to JPEG, PNG, WebP, AVIF or
+  HEIC, videos to MP4 or WebM (with ffmpeg). The copy keeps the date, place, people, tags and
+  albums, and the original waits in the Trash.
 - 📊 **Metrics and cleanup**: see how big your library is and how it grew over the years, and
   find things you might not want to keep: screenshots with black borders, screenshots of
   several monitors at once (keep just one screen), blank or broken shots, empty or tiny files,
@@ -201,6 +205,9 @@ Phobos warns you at startup if that address isn't on your own computer.
   ([GeoNames](https://www.geonames.org), CC BY 4.0; rebuild it with `scripts/build_places.py`).
   The nearest town within 100 km is used.
 - **Edits** write a new file. The original is only moved to the Trash if you choose to.
+- **Conversions** use Pillow (with pillow-heif) for photos and ffmpeg for videos: libx264 and
+  AAC for MP4, VP9 and Opus for WebM. A video whose streams already fit the new format is
+  repackaged without re-encoding. Photos are saved upright, keeping their EXIF and colour profile.
 
 ```
 src/phobos/
@@ -212,8 +219,9 @@ src/phobos/
   thumbs.py     thumbnails and previews (WebP cache keyed by content hash)
   analysis.py   black-border and blank-shot detection for the cleanup tool
   detect.py     asks a detection server (set up in the config) where the faces are
+  formats.py    file formats by extension, and which ones photos and videos can be converted to
   library.py    import, duplicates, cropping, purge, rescan, uploads
-  jobs.py       background folder imports, rescans and face finding, with progress
+  jobs.py       background imports, rescans, face finding and conversions, with progress
   web/          FastAPI app, JSON API, page template and static JS/CSS
 tests/          pytest suite
 ```
