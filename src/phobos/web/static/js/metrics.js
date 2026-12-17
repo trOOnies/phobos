@@ -3,6 +3,7 @@
 // small and low-resolution files, short videos, the largest files).
 
 import { api, qs } from "./api.js";
+import { CompareDialog } from "./compare.js";
 import { screenNames, sideBySide } from "./editor.js";
 import {
   button, confirmDialog, formatBytes, formatDuration, formatLongDate, h, icon, plural, progressBar, toast, toastError,
@@ -12,6 +13,15 @@ const SMALL_KEY = "phobos.cleanup.smallKb";
 const SMALL_OPTIONS = [20, 50, 100, 500];
 const LIST_LIMIT = 200;
 const BUSY_DELAY = 150; // ms before a running heuristic shows its progress (no flash when it's quick)
+// Categories whose items can all be cropped at once: each has a single box to keep.
+const BULK_CROP = {
+  croppable: { what: "The black borders are cut off.", title: "Cut the black border off the selected photos (the originals go to the Trash)" },
+  post: { what: "Only the picture of each post is kept.", title: "Keep just the picture of each selected post (the originals go to the Trash)" },
+};
+// A post is two things in one (the picture and the app around it): trashing it drops both.
+const TRASH_LABEL = { post: "Trash both" };
+const AFTER_LABEL = { croppable: "Without the border", post: "Just the picture" };
+let compare = null; // the before / after dialog, made when first needed
 const DATE_SOURCES = {
   exif: "Camera (EXIF)", video: "Video file", filename: "File name",
   file: "Modified time", manual: "Set by you",
@@ -54,6 +64,7 @@ function overviewNodes(m) {
     tile("With a place", t.with_place.toLocaleString(), `${pct(t.with_place)} · ${t.with_location.toLocaleString()} with GPS`),
     tile("People & pets", t.people.toLocaleString(), `in ${plural(t.with_people, "item")}`, "#/people"),
     tile("Trash", t.trash.toLocaleString(), t.trash ? `${formatBytes(t.trash_bytes)} to free up` : "Empty", "#/trash"),
+    deletedTile(m.savings.deleted, t),
     savedTile(m.savings),
   ];
   const span = t.oldest ? `${formatLongDate(t.oldest)} – ${formatLongDate(t.newest)}` : "";
@@ -81,23 +92,31 @@ function overviewNodes(m) {
   ];
 }
 
-// ------------------------------------------------------------------ space saved by Clean up
+// ------------------------------------------------------------------ space deleted and saved
 
 /** Like formatBytes, but a crop that came out bigger than its original can go below zero. */
 function signedBytes(n) {
   return n < 0 ? `−${formatBytes(-n)}` : formatBytes(n);
 }
 
+/** Everything deleted for good from the Trash, however it got there, at its full size. */
+function deletedTile(d, t) {
+  const pending = t.trash ? `${formatBytes(t.trash_bytes)} more when you empty the Trash` : "";
+  const sub = pending || (d.items ? `${plural(d.items, "item")} deleted for good` : "Nothing deleted for good yet");
+  return tile("Storage deleted", formatBytes(d.bytes), sub, pending ? "#/trash" : undefined);
+}
+
+/** What Clean up and converting saved, net of the copies kept instead. */
 function savedTile(s) {
   const pending = s.pending.bytes > 0 ? `${formatBytes(s.pending.bytes)} more when you empty the Trash` : "";
   if (!s.freed.items) {
-    return tile("Saved by Clean up", "0 B", pending || "Nothing removed with Clean up yet", pending ? "#/trash" : undefined);
+    return tile("Heuristics savings", "0 B", pending || "Nothing removed with Clean up or converted yet", pending ? "#/trash" : undefined);
   }
-  return tile("Saved by Clean up", signedBytes(s.freed.bytes),
-    pending || `${plural(s.freed.items, "item")} deleted for good`, pending ? "#/trash" : undefined);
+  return tile("Heuristics savings", signedBytes(s.freed.bytes),
+    pending || `${plural(s.freed.items, "item")} cleaned up or converted`, pending ? "#/trash" : undefined);
 }
 
-/** Where the saved space came from, by cleanup category: freed for good, plus what's still in the Trash. */
+/** Where the heuristics savings came from, by cleanup category (and converting): freed for good, plus what's still in the Trash. */
 function savingsCard(s) {
   if (!s.by_category.length) return null;
   const rows = s.by_category
@@ -108,11 +127,10 @@ function savingsCard(s) {
   if (s.since) note.push(`Counting since ${formatLongDate(s.since)}.`);
   if (s.pending.items) {
     const one = s.pending.items === 1;
-    note.push(`${plural(s.pending.items, "item")} removed with Clean up ${one ? "is" : "are"} still in the Trash and ${one ? "keeps" : "keep"} using space until you empty it.`);
+    note.push(`${plural(s.pending.items, "item")} removed with Clean up or converted ${one ? "is" : "are"} still in the Trash and ${one ? "keeps" : "keep"} using space until you empty it.`);
   }
-  if (s.manual.items) note.push(`You also freed ${formatBytes(Math.max(0, s.manual.bytes))} by deleting ${plural(s.manual.items, "other item")} yourself.`);
   return h("section.card", {},
-    h("h2", { text: "Space saved by Clean up" }),
+    h("h2", { text: "Heuristics savings" }),
     h("ul.hbars.savings", {}, rows.map((r) => {
       const parts = [];
       if (r.freed.items) parts.push(`${signedBytes(r.freed.bytes)} freed`);
@@ -331,7 +349,7 @@ class Cleanup {
     } finally { clearTimeout(busy); }
     if (!this.isAlive() || this.category !== cat.id) return;
     this.selected.clear();
-    this.list = new CleanupList(cat.id, page.items, (ids) => this.#removed(ids));
+    this.list = new CleanupList(cat.id, page.items, (ids) => this.#removed(ids), this.selected);
     this.#drawPanel(cat, page.total);
   }
 
@@ -357,14 +375,17 @@ class Cleanup {
   #drawPanel(cat, total) {
     this.panel.removeAttribute("aria-busy");
     const list = this.list;
-    const croppable = cat.id === "croppable";
+    const bulkCrop = BULK_CROP[cat.id];
     const selectAll = h("input", { type: "checkbox", "aria-label": "Select all" });
-    const trashSel = button("Move to trash", { cls: "btn small", icon: "trash", disabled: true, onclick: () => this.#trash([...this.selected]) });
-    const cropSel = croppable ? button("Crop", { cls: "btn small primary", icon: "crop", disabled: true, onclick: () => this.#crop([...this.selected]) }) : null;
+    const trashSel = button("Trash", { cls: "btn small", icon: "trash", disabled: true, title: "Move the selected items to the trash (Del)", onclick: () => this.#trash([...this.selected]) });
+    const cropSel = bulkCrop ? button("Crop", {
+      cls: "btn small primary", icon: "crop", disabled: true, title: bulkCrop.title,
+      onclick: () => this.#crop([...this.selected], (item) => soleChoice(cat.id, item)),
+    }) : null;
     const sync = () => {
       const n = this.selected.size;
       trashSel.disabled = !n;
-      trashSel.querySelector("span").textContent = n ? `Move ${n} to trash` : "Move to trash";
+      trashSel.querySelector("span").textContent = n ? `Trash ${n}` : "Trash";
       if (cropSel) {
         cropSel.disabled = !n;
         cropSel.querySelector("span").textContent = n ? `Crop ${n}` : "Crop";
@@ -372,17 +393,16 @@ class Cleanup {
       selectAll.checked = n > 0 && n === list.items.length;
       selectAll.indeterminate = n > 0 && n < list.items.length;
     };
-    selectAll.addEventListener("change", () => {
-      for (const it of list.items) (selectAll.checked ? this.selected.add(it.id) : this.selected.delete(it.id));
-      for (const box of list.el.querySelectorAll("input[type=checkbox]")) box.checked = selectAll.checked;
-      sync();
-    });
-    list.onToggle = (id, on) => { (on ? this.selected.add(id) : this.selected.delete(id)); sync(); };
+    selectAll.addEventListener("change", () => list.selectAll(selectAll.checked));
+    list.onSelect = sync;
     list.sync = sync;
+    const keep = (id, box) => this.#crop([id], () => box);
     list.render({
-      onCrop: croppable ? (id) => this.#crop([id]) : null,
-      onKeep: ["screens", "post"].includes(cat.id) ? (id, box) => this.#crop([id], () => box) : null,
-      onTrash: (id) => this.#trash([id]),
+      choices: (item) => choices(cat.id, item),
+      onKeep: keep,
+      onTrash: (ids) => this.#trash(ids),
+      trashLabel: TRASH_LABEL[cat.id] ?? "Trash",
+      onOpen: (index) => this.#open(cat.id, index),
     });
 
     const empty = !list.items.length;
@@ -393,14 +413,36 @@ class Cleanup {
         : h("div", {},
           h("div.cleanup-toolbar", {},
             h("label.row", {}, selectAll, h("span", { text: total > list.items.length ? `Showing ${list.items.length} of ${total.toLocaleString()}` : plural(total, "item") })),
+            h("span.muted.cleanup-hint", { text: "Click a row to select it, Shift+click to select a range" }),
             h("div.row", {}, cropSel, trashSel)),
           list.el));
+  }
+
+  /** Open an item: a before / after comparison when there's a crop to suggest, otherwise the viewer. */
+  #open(category, index) {
+    const list = this.list;
+    const item = list.items[index];
+    if (!item) return;
+    if (!choices(category, item).length) {
+      dispatchEvent(new CustomEvent("phobos:view", { detail: { grid: list, index } }));
+      return;
+    }
+    compare ??= new CompareDialog();
+    compare.open({
+      list, index,
+      choices: (it) => choices(category, it),
+      keep: (it, box) => this.#crop([it.id], () => box),
+      trash: (it) => this.#trash([it.id]),
+      trashLabel: TRASH_LABEL[category] ?? "Trash",
+      afterLabel: AFTER_LABEL[category],
+      onClose: (it) => { if (it && this.list === list) list.focusRow(it.id); },
+    });
   }
 
   // ---------------------------------------------------------------- actions
 
   async #trash(ids) {
-    if (!ids.length) return;
+    if (!ids.length) return false;
     const busy = ids.length > 1
       ? setTimeout(() => this.#showTask(`Moving ${plural(ids.length, "item")} to the trash…`), BUSY_DELAY) : null;
     try {
@@ -416,18 +458,19 @@ class Cleanup {
           try { await api.action(ids, "restore"); await this.refresh(true); this.onChanged(); } catch (err) { toastError(err); }
         },
       });
-    } catch (err) { toastError(err); }
+      return true;
+    } catch (err) { toastError(err); return false; }
   }
 
-  /** Crop photos to their black-border box, or to the box ``boxOf(item)`` gives. */
-  async #crop(ids, boxOf = (item) => item.analysis?.crop) {
+  /** Crop photos to the box ``boxOf(item)`` gives. Resolves true if any was cropped. */
+  async #crop(ids, boxOf) {
     const items = ids.map((id) => this.list.items.find((i) => i.id === id)).filter((i) => i && boxOf(i));
-    if (!items.length) return;
+    if (!items.length) return false;
     if (items.length > 1 && !(await confirmDialog({
       title: `Crop ${plural(items.length, "photo")}?`,
-      message: "The black borders are cut off. The originals go to the Trash, so you can restore them if a crop isn't right.",
+      message: `${BULK_CROP[this.list.category]?.what ?? ""} The originals go to the Trash, so you can restore them if a crop isn't right.`.trim(),
       confirm: "Crop",
-    }))) return;
+    }))) return false;
     const done = [];
     for (const [i, item] of items.entries()) {
       if (items.length > 1) this.#showTask(`Cropping ${i + 1} of ${items.length}…`, i / items.length);
@@ -448,6 +491,7 @@ class Cleanup {
         action: "Trash", onAction: () => { location.hash = "#/trash"; }, timeout: 10000,
       });
     }
+    return done.length > 0;
   }
 
   async #removed(ids) {
@@ -489,50 +533,172 @@ function reason(category, item, a) {
   }
 }
 
-/** The rows of one category; also stands in for a grid when opened in the viewer. */
+/** What can be kept of an item by cropping it: [{ label, title, box }], empty if nothing. */
+function choices(category, item) {
+  const a = item.analysis;
+  switch (category) {
+    case "croppable":
+      return a?.crop ? [{ label: "Crop", title: "Cut off the black border (the original goes to the Trash)", box: a.crop }] : [];
+    case "post":
+      return a?.post ? [{ label: "Crop", title: "Keep just the post's picture (the original goes to the Trash)", box: a.post }] : [];
+    case "screens":
+      return a?.screens ? screenNames(a.screens).map((name, i) => ({
+        label: `Keep ${name}`, title: `Crop to the ${name} screen (the original goes to the Trash)`, box: a.screens[i],
+      })) : [];
+    default: return [];
+  }
+}
+
+/** The box to crop to when there's exactly one choice. */
+function soleChoice(category, item) {
+  const c = choices(category, item);
+  return c.length === 1 ? c[0].box : null;
+}
+
+/**
+ * The rows of one category; also stands in for a grid when opened in the viewer.
+ * Selecting: click a row (or its box) to select it, Shift+click selects everything from the
+ * last one clicked, like it. On a row's box: ↑/↓ move, Shift+↑/↓ select along the way, Space
+ * selects, Enter opens, Del trashes the selection (or that row), Ctrl+A selects all, Esc
+ * unselects.
+ */
 class CleanupList {
-  constructor(category, rows, onRemoved) {
+  constructor(category, rows, onRemoved, selected = new Set()) {
     this.category = category;
     this.items = rows.map((r) => ({ ...r.media, analysis: r.analysis }));
     this.onRemoved = onRemoved;
+    this.selected = selected;
+    this.anchor = null; // the row a Shift+click selects from
     this.done = true;
-    this.el = h("ul.cleanup-list");
+    this.el = h("ul.cleanup-list", { "aria-multiselectable": "true" });
     this.rows = new Map();
+    // Shift+click would select the text between the two rows too.
+    this.el.addEventListener("mousedown", (e) => {
+      if (e.shiftKey && e.target.closest(".cleanup-row") && !e.target.closest("button")) e.preventDefault();
+    });
+    this.el.addEventListener("click", (e) => this.#onClick(e));
+    this.el.addEventListener("keydown", (e) => this.#onKey(e));
   }
 
-  render({ onCrop, onKeep, onTrash }) {
+  render({ choices: choicesOf, onKeep, onTrash, trashLabel, onOpen }) {
+    this.onTrash = onTrash;
+    this.onOpen = onOpen;
     this.el.replaceChildren(...this.items.map((item) => {
-      const open = () => {
-        const index = this.items.findIndex((x) => x.id === item.id);
-        if (index >= 0) dispatchEvent(new CustomEvent("phobos:view", { detail: { grid: this, index } }));
-      };
-      const check = h("input", { type: "checkbox", "aria-label": `Select ${item.original_name}`,
-        onchange: (e) => this.onToggle?.(item.id, e.currentTarget.checked) });
+      const check = h("input", { type: "checkbox", "aria-label": `Select ${item.original_name}`, checked: this.selected.has(item.id) });
       const meta = [formatLongDate(item.taken_at), formatBytes(item.size)];
       if (item.kind === "video" && item.duration) meta.push(formatDuration(item.duration));
-      const li = h("li.cleanup-row", {},
+      const li = h("li.cleanup-row", { dataset: { id: item.id } },
         check,
-        h("button.cleanup-thumb", { type: "button", "aria-label": `Open ${item.original_name}`, onclick: open },
-          h("img", { src: item.thumb_url, alt: "", loading: "lazy" }),
-          item.kind === "video" ? h("span.badge", {}, icon("play")) : null),
+        h("button.cleanup-thumb", {
+          type: "button", "aria-label": `Open ${item.original_name}`,
+          onclick: () => this.#open(item.id),
+        },
+        h("img", { src: item.thumb_url, alt: "", loading: "lazy" }),
+        item.kind === "video" ? h("span.badge", {}, icon("play")) : null),
         h("div.cleanup-info", {},
           h("strong", { text: item.original_name }),
           h("span.cleanup-reason", { text: reason(this.category, item, item.analysis) }),
           h("span.muted", { text: meta.join(" · ") })),
         h("div.row.nowrap", {},
-          onCrop ? button("Crop", { cls: "btn small", icon: "crop", onclick: () => onCrop(item.id), title: "Cut off the black border (the original goes to the Trash)" }) : null,
-          ...(onKeep && item.analysis?.screens ? screenNames(item.analysis.screens).map((name, i) => button(`Keep ${name}`, {
-            cls: "btn small", icon: "crop", onclick: () => onKeep(item.id, item.analysis.screens[i]),
-            title: `Crop to the ${name} screen (the original goes to the Trash)`,
-          })) : []),
-          onKeep && item.analysis?.post ? button("Keep the picture", {
-            cls: "btn small", icon: "crop", onclick: () => onKeep(item.id, item.analysis.post),
-            title: "Crop to the post's picture (the original goes to the Trash)",
-          }) : null,
-          button("Trash", { cls: "btn small", icon: "trash", onclick: () => onTrash(item.id), title: "Move to the trash" })));
+          ...choicesOf(item).map((c) => button(c.label, {
+            cls: "btn small", icon: "crop", title: c.title, onclick: () => onKeep(item.id, c.box),
+          })),
+          button(trashLabel, { cls: "btn small", icon: "trash", onclick: () => onTrash([item.id]), title: "Move to the trash" })));
+      li.classList.toggle("selected", this.selected.has(item.id));
       this.rows.set(item.id, li);
       return li;
     }));
+  }
+
+  #open(id) {
+    const index = this.items.findIndex((x) => x.id === id);
+    if (index >= 0) this.onOpen?.(index);
+  }
+
+  // ---------------------------------------------------------------- selecting
+
+  #set(id, on) {
+    if (on) this.selected.add(id);
+    else this.selected.delete(id);
+    const li = this.rows.get(id);
+    if (!li) return;
+    li.classList.toggle("selected", on);
+    li.querySelector("input[type=checkbox]").checked = on;
+  }
+
+  /** Select (or unselect) ``id``; with ``range``, everything from the anchor to it too. */
+  #pick(id, on, range) {
+    const from = range && this.anchor !== null ? this.items.findIndex((i) => i.id === this.anchor) : -1;
+    const to = this.items.findIndex((i) => i.id === id);
+    if (from >= 0 && to >= 0) {
+      for (let i = Math.min(from, to); i <= Math.max(from, to); i++) this.#set(this.items[i].id, on);
+    } else {
+      this.#set(id, on);
+    }
+    this.anchor = id;
+    this.onSelect?.();
+  }
+
+  selectAll(on) {
+    for (const it of this.items) this.#set(it.id, on);
+    this.onSelect?.();
+  }
+
+  #onClick(e) {
+    const li = e.target.closest(".cleanup-row");
+    if (!li || e.target.closest("button, a")) return;
+    const id = Number(li.dataset.id);
+    const box = e.target.closest("input[type=checkbox]");
+    if (!box && getSelection()?.toString()) return; // selecting text, not the row
+    // The box has already flipped by now; a click elsewhere on the row flips it.
+    this.#pick(id, box ? box.checked : !this.selected.has(id), e.shiftKey);
+  }
+
+  focusRow(id) {
+    this.rows.get(id)?.querySelector("input[type=checkbox]")?.focus();
+  }
+
+  #onKey(e) {
+    const li = e.target.closest(".cleanup-row");
+    if (!li || !e.target.matches("input[type=checkbox]") || e.altKey) return;
+    const id = Number(li.dataset.id);
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && (e.key === "a" || e.key === "A")) {
+      e.preventDefault();
+      this.selectAll(true);
+      return;
+    }
+    if (mod) return;
+    if (e.key === "Escape" && this.selected.size) {
+      e.preventDefault();
+      this.selectAll(false);
+      return;
+    }
+    if (e.key === "Enter") { e.preventDefault(); this.#open(id); return; }
+    if (e.key === "Delete") {
+      e.preventDefault();
+      this.onTrash?.(this.selected.size ? [...this.selected] : [id]);
+      return;
+    }
+    const at = this.items.findIndex((i) => i.id === id);
+    let next;
+    switch (e.key) {
+      case "ArrowUp": next = this.items[at - 1]; break;
+      case "ArrowDown": next = this.items[at + 1]; break;
+      case "Home": next = this.items[0]; break;
+      case "End": next = this.items.at(-1); break;
+      default: return;
+    }
+    e.preventDefault();
+    if (!next) return;
+    this.focusRow(next.id);
+    this.rows.get(next.id)?.scrollIntoView({ block: "nearest" });
+    if (e.shiftKey) {
+      if (this.anchor === null || !this.selected.has(this.anchor)) { this.anchor = id; }
+      const anchor = this.anchor;
+      this.#pick(next.id, true, true);
+      this.anchor = anchor; // keep extending from the same row
+    }
   }
 
   // grid interface used by the viewer
@@ -545,8 +711,15 @@ class CleanupList {
   }
   remove(ids) {
     const gone = new Set(ids);
+    // Keep the keyboard in the list: a removed row that had focus hands it to the next one.
+    const focused = document.activeElement?.closest?.(".cleanup-row");
+    const at = focused && gone.has(Number(focused.dataset.id))
+      ? this.items.findIndex((i) => i.id === Number(focused.dataset.id)) : -1;
+    const before = at >= 0 ? this.items.slice(0, at).filter((i) => !gone.has(i.id)).length : -1;
     this.items = this.items.filter((i) => !gone.has(i.id));
-    for (const id of gone) { this.rows.get(id)?.remove(); this.rows.delete(id); }
+    if (before >= 0 && this.items.length) this.focusRow(this.items[Math.min(before, this.items.length - 1)].id);
+    for (const id of gone) { this.rows.get(id)?.remove(); this.rows.delete(id); this.selected.delete(id); }
+    if (gone.has(this.anchor)) this.anchor = null;
     this.onRemoved(ids);
   }
 }

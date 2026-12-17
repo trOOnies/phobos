@@ -725,8 +725,9 @@ class Library:
                 repo.copy_media_details(conn, item["id"], result.media_id, take_over_covers=True)
             else:  # converted before: bring that copy back if it was trashed
                 repo.restore(conn, [result.media_id])
-            repo.trash(conn, [item["id"]])
             after = repo.get_media(conn, result.media_id)["size"]  # type: ignore[index]
+            # Counts as heuristics savings (net of the new copy) once the trash is emptied.
+            repo.trash(conn, [item["id"]], reason=repo.CONVERT, replacement_size=after)
         log.info("converted %s to %s -> media %s (original trashed)", item["rel_path"],
                  fmt.name, result.media_id)  # fmt: skip
         return ConvertResult("converted", result.media_id, item["size"], after)

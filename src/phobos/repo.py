@@ -1085,13 +1085,21 @@ def get_analysis(conn: sqlite3.Connection, item: dict[str, Any], version: int) -
 _VALID_ANALYSIS = (
     "JOIN media_analysis a ON a.media_id = m.id AND a.sha256 = m.sha256 AND a.version = :version"
 )
+# The trash reason of an original replaced by a converted copy (the others are CLEANUP ids).
+CONVERT = "convert"
+SAVING_LABELS = {CONVERT: "Converted to another format"}
+
+# A screenshot of a post (photos from a camera aren't screenshots).
+_POST = "a.post IS NOT NULL AND m.camera_make IS NULL AND m.camera_model IS NULL"
 CLEANUP: dict[str, tuple[str, str, str, str, str]] = {
     "croppable": (
         "Black borders",
         "Screenshots and photos with a black background around them. "
         "Crop it away to keep just the picture.",
         _VALID_ANALYSIS,
-        "a.crop_left IS NOT NULL",
+        # A post in a dark app has black around it too, but cropping that away keeps the
+        # app's text above and below the picture: it's listed under "Instagram posts".
+        f"a.crop_left IS NOT NULL AND NOT ({_POST})",
         "(a.crop_right - a.crop_left) * (a.crop_bottom - a.crop_top) ASC",
     ),
     "screens": (
@@ -1108,8 +1116,7 @@ CLEANUP: dict[str, tuple[str, str, str, str, str]] = {
         "Screenshots of a post, with the app around its picture. Keep just the picture, "
         "or move the whole thing to the trash.",
         _VALID_ANALYSIS,
-        # Photos from a camera aren't screenshots.
-        "a.post IS NOT NULL AND m.camera_make IS NULL AND m.camera_model IS NULL",
+        _POST,
         "m.taken_at DESC",
     ),
     "blank": (
@@ -1271,9 +1278,21 @@ def metrics(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _saving_label(reason: str) -> str:
+    if reason in SAVING_LABELS:
+        return SAVING_LABELS[reason]
+    return CLEANUP[reason][0] if reason in CLEANUP else reason
+
+
 def savings(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Space Clean up has saved: ``freed`` is already off the disk, ``pending`` waits in the
-    trash. Bytes are net of the edited copies kept in place of cropped photos."""
+    """Space freed, in two counts that keep growing for good:
+
+    * ``deleted``: every file deleted for good from the trash, however it got there, at its
+      full size.
+    * heuristics savings: what Clean up and converting saved. ``freed`` is already off the
+      disk, ``pending`` waits in the trash; bytes are net of the copy kept in place of a
+      cropped or converted original (so a copy that came out bigger counts below zero).
+    """
     freed = {
         r["reason"]: dict(r)
         for r in conn.execute(
@@ -1289,21 +1308,26 @@ def savings(conn: sqlite3.Connection) -> dict[str, Any]:
             " FROM media WHERE deleted_at IS NOT NULL GROUP BY trash_reason"
         )
     }
+    deleted = conn.execute(
+        "SELECT COUNT(*) AS items, COALESCE(SUM(size), 0) AS bytes, MIN(purged_at) AS since"
+        " FROM freed"
+    ).fetchone()
     zero = {"items": 0, "bytes": 0}
 
     def total(groups: dict[str | None, dict[str, Any]]) -> dict[str, int]:
-        cleanup = [g for reason, g in groups.items() if reason is not None]
-        return {k: sum(g[k] for g in cleanup) for k in ("items", "bytes")}
+        saved = [g for reason, g in groups.items() if reason is not None]
+        return {k: sum(g[k] for g in saved) for k in ("items", "bytes")}
 
     # Categories that are gone from CLEANUP still count in the totals, listed by their id.
-    reasons = [*CLEANUP, *sorted(r for r in {*freed, *pending} if r and r not in CLEANUP)]
+    known = [*CLEANUP, CONVERT]
+    reasons = [*known, *sorted(r for r in {*freed, *pending} if r and r not in known)]
     by_category = []
     for reason in reasons:
         f, p = freed.get(reason), pending.get(reason)
         if f or p:
             by_category.append({
                 "id": reason,
-                "label": CLEANUP[reason][0] if reason in CLEANUP else reason,
+                "label": _saving_label(reason),
                 "freed": {k: f[k] for k in zero} if f else zero,
                 "pending": {k: p[k] for k in zero} if p else zero,
             })  # fmt: skip
@@ -1313,6 +1337,5 @@ def savings(conn: sqlite3.Connection) -> dict[str, Any]:
         "pending": total(pending),
         "since": min(since) if since else None,
         "by_category": by_category,
-        # deleted from the trash without Clean up's help, for comparison
-        "manual": {k: freed[None][k] for k in zero} if None in freed else zero,
+        "deleted": dict(deleted),
     }

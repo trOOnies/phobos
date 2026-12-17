@@ -514,7 +514,10 @@ def test_posts_cleanup(client: TestClient, src_dir: Path):
     analyse_all(client)
 
     assert category(client, "post") == [shot]
-    assert set(category(client, "croppable")) == {shot, boxed}  # dark mode has black margins
+    # Dark mode leaves black around the post too, but cropping that keeps the app's text:
+    # it's listed only as a post. A picture alone on black is a black border.
+    assert category(client, "croppable") == [boxed]
+    assert client.get("/api/cleanup").json()["categories"][0]["count"] == 1
     got = client.get("/api/cleanup/post").json()["items"][0]["analysis"]["post"]
     assert got == pytest.approx(
         {"left": 0, "top": 420 / 2400, "right": 1, "bottom": 1500 / 2400}, abs=0.005
@@ -530,7 +533,7 @@ def test_posts_cleanup(client: TestClient, src_dir: Path):
     assert category(client, "post") == []
 
 
-# ------------------------------------------------------------------ space saved by Clean up
+# ------------------------------------------------------------------ space deleted and saved
 
 
 def savings(client: TestClient) -> dict:
@@ -547,7 +550,8 @@ def test_savings_count_cleanup_deletions_once_the_trash_is_emptied(client: TestC
     size = {k: client.get(f"/api/media/{i}").json()["size"] for k, i in items.items()}
     assert savings(client) == {
         "freed": {"items": 0, "bytes": 0}, "pending": {"items": 0, "bytes": 0},
-        "since": None, "by_category": [], "manual": {"items": 0, "bytes": 0},
+        "since": None, "by_category": [],
+        "deleted": {"items": 0, "bytes": 0, "since": None},
     }  # fmt: skip
 
     act(client, [items["black"]], "trash", reason="blank")
@@ -573,7 +577,17 @@ def test_savings_count_cleanup_deletions_once_the_trash_is_emptied(client: TestC
         "id": "blank", "label": "Blank or black shots",
         "freed": {"items": 1, "bytes": size["black"]}, "pending": {"items": 0, "bytes": 0},
     }]  # fmt: skip
-    assert s["manual"] == {"items": 2, "bytes": size["plain"] + size["clip"]}
+    # Storage deleted counts everything that left the disk, Clean up or not.
+    total = size["black"] + size["plain"] + size["clip"]
+    assert (s["deleted"]["items"], s["deleted"]["bytes"]) == (3, total)
+    assert s["deleted"]["since"]
+
+    # Both keep adding up: emptying the trash again doesn't start them over.
+    act(client, [items["bordered"]], "trash", reason="croppable")
+    client.delete("/api/trash")
+    s = savings(client)
+    assert s["freed"]["items"] == 2
+    assert s["deleted"]["items"] == 4
 
 
 def test_savings_of_a_cleanup_crop_are_net_of_the_new_copy(client: TestClient, items):
@@ -590,6 +604,7 @@ def test_savings_of_a_cleanup_crop_are_net_of_the_new_copy(client: TestClient, i
     act(client, [src], "purge")
     s = savings(client)
     assert s["freed"] == {"items": 1, "bytes": before - after}
+    assert (s["deleted"]["items"], s["deleted"]["bytes"]) == (1, before)  # the whole file
     assert s["by_category"][0]["id"] == "croppable"
 
     # an edit outside Clean up doesn't count

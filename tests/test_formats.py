@@ -202,6 +202,24 @@ def test_animated_photos_only_convert_to_animated_formats(
         assert im.n_frames == 3
 
 
+def test_converting_counts_as_heuristics_savings(client: TestClient, src_dir: Path):
+    mid = upload(client, make_image(src_dir / "a.png"))
+    before = client.get(f"/api/media/{mid}").json()["size"]
+    convert(client, [mid], "JPEG")
+    [copy] = ids_of(client)
+    after = client.get(f"/api/media/{copy}").json()["size"]
+    savings = client.get("/api/metrics").json()["savings"]
+    assert savings["pending"] == {"items": 1, "bytes": before - after}
+
+    client.delete("/api/trash")
+    savings = client.get("/api/metrics").json()["savings"]
+    assert savings["freed"] == {"items": 1, "bytes": before - after}
+    assert [(c["id"], c["label"]) for c in savings["by_category"]] == [
+        ("convert", "Converted to another format")
+    ]
+    assert (savings["deleted"]["items"], savings["deleted"]["bytes"]) == (1, before)
+
+
 def test_converting_again_brings_back_the_earlier_copy(client: TestClient, src_dir: Path):
     mid = upload(client, make_image(src_dir / "a.png"))
     convert(client, [mid], "JPEG")

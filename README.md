@@ -45,9 +45,10 @@ Throughout Phobos and this guide, **media** means a photo or a video: either kin
   albums, and the original waits in the Trash.
 - 📊 **Metrics and cleanup**: see how big your library is and how it grew over the years, and
   find things you might not want to keep: screenshots with black borders, screenshots of
-  several monitors at once (keep just one screen), blank or broken shots, empty or tiny files,
-  accidental 1-second videos and your largest files. Phobos keeps count of how much space
-  cleaning up has saved you, broken down by what you removed.
+  several monitors at once (keep just one screen), screenshots of Instagram posts (keep just
+  the picture), blank or broken shots, empty or tiny files, accidental 1-second videos and
+  your largest files. Phobos keeps two running counts: all the storage you deleted for good,
+  and how much cleaning up and converting saved you, broken down by what you removed.
 - 🧭 **No duplicates**: import the same photo twice (even under another name) and Phobos
   notices. It can show you which files it skipped and what they matched.
 - 🗑️ **A safety net**: deleted items wait in the Trash until you empty it.
