@@ -1,5 +1,5 @@
 """Image analysis for the cleanup tool: black borders that can be cropped, blank shots,
-and screenshots taken across several monitors.
+screenshots taken across several monitors and screenshots of a social media post.
 
 Results are cached per media item in ``media_analysis`` and keyed by the file's
 SHA-256, so they stay valid until the content changes. Analysis works on a
@@ -18,7 +18,7 @@ from PIL import Image, ImageChops, ImageOps, ImageStat
 
 from phobos import metadata as _metadata  # noqa: F401  (registers the HEIF opener)
 
-VERSION = 2
+VERSION = 3
 WORK_SIZE = 1024  # long side of the analysed copy
 DARK = 24  # luma at or below this counts as "black background"
 MIN_TRIM = 0.08  # suggest a crop only when it removes at least 8% of the picture
@@ -42,6 +42,17 @@ MIN_DEAD = 0.02  # at least this much of the picture is uncovered black
 SEAM_STEP = 10  # a jump of more than this (in any channel) from one column to the next...
 SEAM_ROWS = 0.5  # ... in at least this share of the rows is a seam between screens
 
+# A post. A screenshot of a post (Instagram and the like) has the post's picture across the
+# whole width of the screen, with the app around it: going down the screenshot, the colour
+# changes suddenly and completely, in (nearly) every column at once, where the picture
+# starts, and changes back to the app's colour where it ends. What is above, below or in
+# the picture doesn't matter.
+POST_STEP = 40  # a change of more than this (in any channel) between two rows...
+POST_COLUMNS = 0.9  # ... in at least this share of the columns is an edge of the post
+POST_SAME = 24  # just outside both edges, the colour differs by at most this...
+POST_SAME_COLUMNS = 0.8  # ... in at least this share of the columns
+POST_SHAPES = (0.5, 1.4)  # the post's height over its width (1.91:1 up to 3:4, roughly)
+
 
 @dataclass
 class Analysis:
@@ -53,17 +64,20 @@ class Analysis:
     # One box per monitor, left to right (or top to bottom), or None when it doesn't look
     # like a screenshot of several screens.
     screens: list[Box] | None = None
+    # The picture of a post in a screenshot of it, or None.
+    post: Box | None = None
 
 
 def analyze_image(path: Path) -> Analysis:
     with Image.open(path) as im:
         size = im.size  # in the original's pixels, before draft() shrinks it
-        im.draft("L", (WORK_SIZE, WORK_SIZE))
+        im.draft("RGB", (WORK_SIZE, WORK_SIZE))
         drafted = im.size
-        img = ImageOps.exif_transpose(im).convert("L")
-    if img.size != drafted:  # turned upright
+        colour = ImageOps.exif_transpose(im).convert("RGB")
+    if colour.size != drafted:  # turned upright
         size = size[::-1]
-    img.thumbnail((WORK_SIZE, WORK_SIZE), Image.Resampling.BOX)
+    colour.thumbnail((WORK_SIZE, WORK_SIZE), Image.Resampling.BOX)
+    img = colour.convert("L")
     stat = ImageStat.Stat(img)
     mean, stddev = stat.mean[0], stat.stddev[0]
 
@@ -79,10 +93,76 @@ def analyze_image(path: Path) -> Analysis:
             and (bottom - top) >= h * MIN_KEEP
         ):
             crop = (left / w, top / h, right / w, bottom / h)
-    screens = None
+    screens = post = None
     if stddev >= BLANK_STDDEV:
-        screens = find_screens(img, size, lambda: _in_colour(path, img.size))
-    return Analysis(crop=crop, mean=round(mean, 2), stddev=round(stddev, 2), screens=screens)
+        screens = find_screens(img, size, lambda: colour)
+        post = find_post(colour)
+        # Just a picture on a black background: that's for the black-border crop.
+        if post and crop and all(abs(a - b) <= 0.01 for a, b in zip(post, crop, strict=True)):
+            post = None
+    return Analysis(
+        crop=crop, mean=round(mean, 2), stddev=round(stddev, 2), screens=screens, post=post
+    )
+
+
+# --------------------------------------------------------------------------- a post
+
+
+def find_post(img: Image.Image) -> Box | None:
+    """The picture of a post in a screenshot of it, or None.
+
+    ``img`` is the (downscaled) picture in colour. An edge is where (nearly) every column
+    changes colour sharply from one row to the row after next (skipping the row a
+    downscaled edge blurs into); the post lies between two edges with the same colour just
+    outside both, and has the shape of a post.
+    """
+    w, h = img.size
+    if h < 8 or w < 8:
+        return None
+    # For each row y: the share of columns where row y-1 and row y+1 differ sharply.
+    jumps = _worst_channel(
+        ImageChops.difference(img.crop((0, 2, w, h)), img.crop((0, 0, w, h - 2)))
+    )
+    jumps = jumps.point(lambda v: 255 if v > POST_STEP else 0)
+    share = [v / 255 for v in jumps.resize((1, jumps.height), Image.Resampling.BOX).tobytes()]
+    # Runs of rows that are all on the same edge: [first, last].
+    edges: list[list[int]] = []
+    for i, s in enumerate(share):
+        y = i + 1
+        if s < POST_COLUMNS:
+            continue
+        if edges and edges[-1][1] == y - 1:
+            edges[-1][1] = y
+        else:
+            edges.append([y, y])
+
+    # The biggest post-shaped band between two edges, with the same colour outside both.
+    best: tuple[int, int] | None = None
+    for i, (first, top) in enumerate(edges):
+        above = first - 1
+        for _, bottom in edges[i + 1 :]:
+            below = bottom + 1
+            if below >= h or not POST_SHAPES[0] <= (bottom - top) / w <= POST_SHAPES[1]:
+                continue
+            if best and bottom - top <= best[1] - best[0]:
+                continue
+            if _same_colour(img.crop((0, above, w, above + 1)), img.crop((0, below, w, below + 1))):
+                best = (top, bottom)
+    if best is None:
+        return None
+    return (0.0, best[0] / h, 1.0, best[1] / h)
+
+
+def _worst_channel(diff: Image.Image) -> Image.Image:
+    """The biggest of the three channels of a difference, pixel by pixel."""
+    r, g, b = diff.split()
+    return ImageChops.lighter(ImageChops.lighter(r, g), b)
+
+
+def _same_colour(a: Image.Image, b: Image.Image) -> bool:
+    """Whether two rows of pixels are (mostly) the same colour, column by column."""
+    same = _worst_channel(ImageChops.difference(a, b)).point(lambda v: 255 if v <= POST_SAME else 0)
+    return ImageStat.Stat(same).mean[0] / 255 >= POST_SAME_COLUMNS
 
 
 # --------------------------------------------------------------------------- several screens
@@ -232,10 +312,3 @@ def _seam(img: Image.Image, a: Box, b: Box, across: bool) -> bool:
     rest = sorted(share[: max(0, mid - 2)] + share[mid + 3 :])
     typical = rest[len(rest) // 2] if rest else 0
     return edge >= SEAM_ROWS and edge >= 3 * typical
-
-
-def _in_colour(path: Path, size: tuple[int, int]) -> Image.Image:
-    with Image.open(path) as im:
-        im.draft("RGB", size)
-        img = ImageOps.exif_transpose(im).convert("RGB")
-    return img.resize(size, Image.Resampling.BOX)

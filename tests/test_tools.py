@@ -85,6 +85,29 @@ def test_analysis_finds_black_borders_and_blank_shots(client: TestClient, items)
     assert client.get(f"/api/media/{items['clip']}/analysis").status_code == 400
 
 
+@pytest.mark.parametrize("workers", [1, 4])
+def test_several_photos_are_checked_at_once(client: TestClient, src_dir: Path, workers):
+    lib = client.app.state.library
+    lib.settings.analysis_workers = workers
+    ids = [upload(client, textured(src_dir / "bordered.jpg", box=(100, 100, 300, 200)))]
+    ids += [upload(client, post_screenshot(src_dir / f"post{i}.png", picture((800, 800), i), 1080))
+            for i in range(6)]  # fmt: skip
+    ids.append(upload(client, make_image(src_dir / "black.png", color="black", model=None)))
+    # A time budget that's already up still finishes what was started, and makes progress.
+    first = lib.analyze_pending(budget_s=0)
+    assert first["analyzed"] >= 1 and first["analyzed"] + first["remaining"] == len(ids)
+    assert lib.analyze_pending(budget_s=60) == {"analyzed": first["remaining"], "remaining": 0}
+
+    # Every photo got its own result, the same as checking it on its own.
+    for media_id in ids:
+        item = client.get(f"/api/media/{media_id}").json()
+        got = client.get(f"/api/media/{media_id}/analysis").json()
+        want = analysis.analyze_image(lib.settings.library_dir / item["rel_path"])
+        assert (got["crop"] is None, got["post"] is None) == (want.crop is None, want.post is None)
+        assert got["stddev"] == want.stddev
+    assert set(category(client, "post")) == set(ids[1:7])
+
+
 def test_size_categories(client: TestClient, items, no_ffmpeg):
     sizes = {i: client.get(f"/api/media/{i}").json()["size"] for i in items.values()}
     largest = category(client, "largest")
@@ -405,6 +428,106 @@ def test_several_screens_cleanup(client: TestClient, src_dir: Path):
     assert (new["width"], new["height"]) == pytest.approx(QHD, abs=8)
     analyse_all(client)
     assert category(client, "screens") == []
+
+
+# ------------------------------------------------------------------ a post
+
+
+def picture(size: tuple[int, int], seed: int) -> Image.Image:
+    """A made-up photo, bright enough to stand out from a black app (a dark photo in dark
+    mode, or a white one in light mode, has no edge to find)."""
+    rnd = random.Random(seed)
+    w, h = size
+    img = Image.new("RGB", size, tuple(rnd.randrange(80, 200) for _ in range(3)))
+    draw = ImageDraw.Draw(img)
+    for _ in range(30):
+        x, y = rnd.randrange(w), rnd.randrange(h)
+        box = (x, y, x + rnd.randrange(40, w // 2), y + rnd.randrange(40, h // 2))
+        draw.ellipse(box, fill=tuple(rnd.randrange(70, 220) for _ in range(3)))
+    return img
+
+
+def post_screenshot(
+    path: Path, picture: Image.Image, post_h: int, bg="black", *, fg=(240, 240, 240), top=420
+) -> Path:
+    """A phone screenshot of a post: a header, the picture across the whole width, then
+    buttons and a caption."""
+    w, h = 1080, 2400
+    img = Image.new("RGB", (w, h), bg)
+    draw = ImageDraw.Draw(img)
+    for y in range(120, top - 60, 50):
+        draw.rectangle((40, y, 40 + (y * 37) % 800 + 100, y + 24), fill=fg)
+    img.paste(picture.resize((w, post_h)), (0, top))
+    below = top + post_h + 30
+    for x in range(40, 400, 110):
+        draw.ellipse((x, below, x + 60, below + 60), outline=fg, width=6)
+    for y in range(below + 120, h - 160, 50):
+        draw.rectangle((40, y, 40 + (y * 53) % 900 + 100, y + 24), fill=fg)
+    img.save(path, quality=85)
+    return path
+
+
+POSTS = {
+    "beige square on black": (Image.new("RGB", (10, 10), (225, 210, 180)), 1080, "black"),
+    "busy 4:5 on black": (picture((800, 1000), 7), 1350, "black"),
+    "busy square on white": (picture((800, 800), 8), 1080, "white"),
+    "wide (1.91:1) on white": (picture((955, 500), 9), 565, "white"),
+}
+
+
+@pytest.mark.parametrize("name", POSTS)
+@pytest.mark.parametrize("ext", ["png", "jpg"])
+def test_finds_the_picture_in_a_screenshot_of_a_post(tmp_path: Path, name, ext):
+    picture, post_h, bg = POSTS[name]
+    fg = (20, 20, 20) if bg == "white" else (240, 240, 240)
+    path = post_screenshot(tmp_path / f"post.{ext}", picture, post_h, bg, fg=fg)
+    found = analysis.analyze_image(path).post
+    assert found == pytest.approx((0, 420 / 2400, 1, (420 + post_h) / 2400), abs=0.005)
+
+
+def test_what_is_not_a_post(tmp_path: Path):
+    def post(img: Image.Image):
+        img.save(tmp_path / "x.png")
+        return analysis.analyze_image(tmp_path / "x.png")
+
+    assert post(screen(FHD, 1)).post is None
+    assert post(Image.open(textured(tmp_path / "t.jpg"))).post is None
+    # The colour changes back to something else below: not the app around a post.
+    img = Image.open(post_screenshot(tmp_path / "p.png", picture((800, 800), 2), 1080))
+    ImageDraw.Draw(img).rectangle((0, 1500, 1080, 2400), fill=(0, 90, 200))
+    assert post(img).post is None
+    # Too tall for a post: an app's header and footer around its content.
+    img = Image.open(post_screenshot(tmp_path / "q.png", picture((500, 800), 3), 1800, top=300))
+    assert post(img).post is None
+    # Just a picture on a black background is for "Black borders".
+    img = Image.new("RGB", (1080, 2400))
+    img.paste(picture((1080, 1080), 4), (0, 660))
+    assert (post(img).crop is not None, post(img).post) == (True, None)
+
+
+def test_posts_cleanup(client: TestClient, src_dir: Path):
+    shot = upload(client, post_screenshot(src_dir / "post.png", picture((800, 800), 1), 1080))
+    letterboxed = Image.new("RGB", (1080, 2400))
+    letterboxed.paste(picture((1080, 1080), 4), (0, 660))
+    letterboxed.save(src_dir / "letterboxed.png")
+    boxed = upload(client, src_dir / "letterboxed.png")
+    analyse_all(client)
+
+    assert category(client, "post") == [shot]
+    assert set(category(client, "croppable")) == {shot, boxed}  # dark mode has black margins
+    got = client.get("/api/cleanup/post").json()["items"][0]["analysis"]["post"]
+    assert got == pytest.approx(
+        {"left": 0, "top": 420 / 2400, "right": 1, "bottom": 1500 / 2400}, abs=0.005
+    )
+    assert client.get(f"/api/media/{shot}/analysis").json()["post"] == got
+
+    # Keeping the picture: the cropped photo is just the post, and isn't listed any more.
+    r = client.post(f"/api/media/{shot}/edit", json={"crop": got, "mode": "replace"})
+    assert r.status_code == 200, r.text
+    new = r.json()["media"]
+    assert (new["width"], new["height"]) == pytest.approx((1080, 1080), abs=8)
+    analyse_all(client)
+    assert category(client, "post") == []
 
 
 # ------------------------------------------------------------------ space saved by Clean up

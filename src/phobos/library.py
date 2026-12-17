@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import multiprocessing
 import os
 import shutil
 import sqlite3
@@ -19,6 +20,8 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -167,6 +170,28 @@ class ImportResult:
                 "message": self.message}  # fmt: skip
 
 
+def analyse_path(path: Path) -> dict[str, Any]:
+    """What the analysis finds in one image, as ``repo.save_analysis`` takes it. Only reads
+    the file, so it can run in a worker process."""
+    try:
+        result = analysis.analyze_image(path)
+    except FileNotFoundError:
+        return {"error": "the file is missing from the library folder"}
+    except Exception as exc:
+        return {"error": str(exc) or exc.__class__.__name__}
+    return {"crop": result.crop, "mean": result.mean, "stddev": result.stddev,
+            "screens": result.screens, "post": result.post}  # fmt: skip
+
+
+def _analyse_alone(path: Path) -> dict[str, Any]:
+    """``analyse_path`` in a worker process of its own, in case it crashes the process."""
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        try:
+            return pool.submit(analyse_path, path).result()
+        except BrokenProcessPool:
+            return {"error": "Phobos crashed while reading this file"}
+
+
 class Library:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -174,6 +199,14 @@ class Library:
         db.init_db(settings.db_path)
         self._cache_lock = threading.Lock()
         self._rendering: dict[tuple[str, str], threading.Lock] = {}
+        self._analysis_lock = threading.Lock()  # one batch of checks at a time
+        self._analysis_pool: ProcessPoolExecutor | None = None
+        self._analysis_pool_size = 0
+
+    def close(self) -> None:
+        """Stop the worker processes that check photos (started when first needed)."""
+        with self._analysis_lock:
+            self._drop_analysis_pool()
 
     # ------------------------------------------------------------------ connections
 
@@ -436,33 +469,100 @@ class Library:
             cached = repo.get_analysis(conn, item, analysis.VERSION)
         if cached is not None or item["kind"] != "image":
             return cached
-        try:
-            result = analysis.analyze_image(self.original_path(item))
-            fields: dict[str, Any] = {"crop": result.crop, "mean": result.mean,
-                                      "stddev": result.stddev,
-                                      "screens": result.screens}  # fmt: skip
-        except FileNotFoundError:
-            fields = {"error": "the file is missing from the library folder"}
-        except Exception as exc:
-            fields = {"error": str(exc) or exc.__class__.__name__}
+        fields = self._analyse_file(item)
         with self.conn() as conn:
             repo.save_analysis(conn, item, analysis.VERSION, **fields)
             return repo.get_analysis(conn, item, analysis.VERSION)
 
-    def analyze_pending(self, budget_s: float = 1.5, batch: int = 100) -> dict[str, int]:
-        """Analyse not-yet-analysed images for about ``budget_s`` seconds."""
-        deadline = time.monotonic() + budget_s
-        with self.conn() as conn:
-            items = repo.pending_analysis(conn, analysis.VERSION, batch)
-        done = 0
-        for item in items:
-            if done and time.monotonic() > deadline:
+    def _analyse_file(self, item: dict[str, Any]) -> dict[str, Any]:
+        """What the analysis finds in one image, checked in this process."""
+        return analyse_path(self.original_path(item))
+
+    def analyze_pending(self, budget_s: float = 1.5, batch: int | None = None) -> dict[str, int]:
+        """Analyse not-yet-analysed images for about ``budget_s`` seconds.
+
+        With ``analysis_workers`` above 1, that many photos are checked at once, each in a
+        worker process of its own: part of the checks is plain Python, which threads
+        couldn't run side by side."""
+        # One connection for the whole batch: opening one per photo costs more than
+        # checking the photo.
+        with self._analysis_lock, self.conn() as conn:
+            deadline = time.monotonic() + budget_s
+            workers = max(1, self.settings.analysis_workers)
+            items = repo.pending_analysis(conn, analysis.VERSION, batch or workers * 25)
+            done = 0
+
+            def save(item: dict[str, Any], fields: dict[str, Any]) -> None:
+                nonlocal done
+                repo.save_analysis(conn, item, analysis.VERSION, **fields)
+                done += 1
+
+            if workers == 1:
+                self._drop_analysis_pool()
+                for item in items:
+                    if done and time.monotonic() > deadline:
+                        break
+                    save(item, self._analyse_file(item))
+            else:
+                self._analyse_in_workers(items, workers, deadline, save)
+            return {
+                "analyzed": done,
+                "remaining": repo.count_pending_analysis(conn, analysis.VERSION),
+            }
+
+    def _analyse_in_workers(
+        self,
+        items: list[dict[str, Any]],
+        workers: int,
+        deadline: float,
+        save: Callable[[dict[str, Any], dict[str, Any]], None],
+    ) -> None:
+        pool = self._worker_pool(workers)
+        todo = iter(items)
+        running: dict[Future[dict[str, Any]], dict[str, Any]] = {}
+        crashed: list[dict[str, Any]] = []
+        started = False
+        while True:
+            # Keep every worker busy until the time is up, then let them finish.
+            while len(running) < workers * 2 and (not started or time.monotonic() <= deadline):
+                item = next(todo, None)
+                if item is None:
+                    break
+                running[pool.submit(analyse_path, self.original_path(item))] = item
+                started = True
+            if not running:
                 break
-            self.analyze(item)
-            done += 1
-        with self.conn() as conn:
-            remaining = repo.count_pending_analysis(conn, analysis.VERSION)
-        return {"analyzed": done, "remaining": remaining}
+            finished, _ = wait(running, return_when="FIRST_COMPLETED")
+            for future in finished:
+                item = running.pop(future)
+                try:
+                    save(item, future.result())
+                except BrokenProcessPool:
+                    crashed.append(item)
+            if crashed:  # a worker died: the pool is no good any more
+                crashed += running.values()
+                break
+        if crashed:
+            self._drop_analysis_pool()
+            # One of them crashed the worker (a photo that crashes the decoder, say): check
+            # each on its own, so only that one is marked and the others get their result.
+            for item in crashed:
+                save(item, _analyse_alone(self.original_path(item)))
+
+    def _worker_pool(self, workers: int) -> ProcessPoolExecutor:
+        """The worker processes for checking photos, kept between batches."""
+        pool = self._analysis_pool
+        if pool is None or self._analysis_pool_size != workers:
+            self._drop_analysis_pool()
+            # spawn: a fork of the web server (threads, open database) isn't safe.
+            pool = ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn"))
+            self._analysis_pool, self._analysis_pool_size = pool, workers
+        return pool
+
+    def _drop_analysis_pool(self) -> None:
+        if self._analysis_pool is not None:
+            self._analysis_pool.shutdown(wait=True, cancel_futures=True)
+            self._analysis_pool = None
 
     # ------------------------------------------------------------------ detection
 

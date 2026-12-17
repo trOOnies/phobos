@@ -25,6 +25,7 @@ port: 8005
 thumb_size: 360       # grid thumbnails, short side in px
 preview_size: 2048    # viewer previews, long side in px
 import_workers: 4     # parallel files during folder imports
+analysis_workers: 0   # photos Clean up checks at once, one per CPU core (0 = automatic, up to 8)
 
 # Extra Host headers to accept, e.g. a LAN IP if you bind to 0.0.0.0.
 allowed_hosts: []

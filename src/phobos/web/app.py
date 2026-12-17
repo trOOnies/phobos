@@ -71,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.info("library: %s | data: %s", settings.library_dir, settings.data_dir)
         yield
         app.state.jobs.shutdown()
+        library.close()
 
     app = FastAPI(title="Phobos", version=__version__, lifespan=lifespan)
     app.state.stop_server = stop_server  # swapped out in tests

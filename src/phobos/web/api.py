@@ -422,13 +422,17 @@ def _analysis_out(row: dict[str, Any] | None) -> dict[str, Any] | None:
     screens = None
     if row.get("screens"):
         screens = [dict(zip(sides, box, strict=True)) for box in json.loads(row["screens"])]
+    post = None
+    if row.get("post"):
+        post = dict(zip(sides, json.loads(row["post"]), strict=True))
     return {"crop": crop, "mean": row.get("mean"), "stddev": row.get("stddev"),
-            "screens": screens, "error": row.get("error")}  # fmt: skip
+            "screens": screens, "post": post, "error": row.get("error")}  # fmt: skip
 
 
 @router.get("/media/{media_id}/analysis")
 def media_analysis(media_id: int, conn: ConnDep, library: LibraryDep) -> dict[str, Any]:
-    """Black-border crop suggestion and screens for one photo (analysed now if needed)."""
+    """Black-border crop suggestion, screens and post for one photo (analysed now if
+    needed)."""
     item = _require_media(conn, media_id)
     if item["kind"] != "image":
         raise HTTPException(400, "only photos are analysed")
@@ -500,7 +504,8 @@ def cleanup_list(
 
 
 _ANALYSIS_KEYS = {
-    "crop_left", "crop_top", "crop_right", "crop_bottom", "mean", "stddev", "screens", "error",
+    "crop_left", "crop_top", "crop_right", "crop_bottom", "mean", "stddev", "screens", "post",
+    "error",
 }  # fmt: skip
 
 

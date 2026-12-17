@@ -1,5 +1,5 @@
 // Metrics tab: library overview (tiles, items per year, file types, cameras, date
-// sources) and the cleanup tool (black borders to crop, several screens, blank/broken shots, empty,
+// sources) and the cleanup tool (black borders to crop, several screens, posts, blank/broken shots, empty,
 // small and low-resolution files, short videos, the largest files).
 
 import { api, qs } from "./api.js";
@@ -219,7 +219,7 @@ class Cleanup {
     this.paused = false;
     try { this.smallKb = Number(localStorage.getItem(SMALL_KEY)) || 50; } catch { this.smallKb = 50; }
 
-    // Checking photos (black borders, screens, blank, broken): one bar, so it glides along.
+    // Checking photos (black borders, screens, posts, blank, broken): one bar, so it glides along.
     this.checkBar = progressBar("Checking photos", 0);
     this.checkText = h("span");
     this.checkToggle = h("span");
@@ -294,8 +294,8 @@ class Cleanup {
     if (!a || (!a.pending && !this.analysing)) { this.progress.hidden = true; return; }
     const done = a.total - a.pending;
     this.checkText.textContent = this.analysing
-      ? `Looking at your photos for black borders, several screens, blank and broken shots… ${done.toLocaleString()} of ${a.total.toLocaleString()}`
-      : `${plural(a.pending, "photo")} not checked yet for black borders, several screens, blank and broken shots.`;
+      ? `Looking at your photos for black borders, several screens, posts, blank and broken shots… ${done.toLocaleString()} of ${a.total.toLocaleString()}`
+      : `${plural(a.pending, "photo")} not checked yet for black borders, several screens, posts, blank and broken shots.`;
     this.checkToggle.replaceChildren(this.analysing
       ? button("Pause", { cls: "btn small", onclick: () => { this.paused = true; } })
       : button("Continue", { cls: "btn small", onclick: () => this.analyse() }));
@@ -381,7 +381,7 @@ class Cleanup {
     list.sync = sync;
     list.render({
       onCrop: croppable ? (id) => this.#crop([id]) : null,
-      onKeep: cat.id === "screens" ? (id, box) => this.#crop([id], () => box) : null,
+      onKeep: ["screens", "post"].includes(cat.id) ? (id, box) => this.#crop([id], () => box) : null,
       onTrash: (id) => this.#trash([id]),
     });
 
@@ -459,7 +459,7 @@ class Cleanup {
 }
 
 function emptyText(category, pending) {
-  if (pending && ["croppable", "screens", "blank", "broken"].includes(category)) {
+  if (pending && ["croppable", "screens", "post", "blank", "broken"].includes(category)) {
     return "Nothing found so far. Some photos haven't been checked yet.";
   }
   return "Nothing here. All good!";
@@ -475,6 +475,10 @@ function reason(category, item, a) {
     case "screens": {
       const n = a.screens.length;
       return `${n} screens ${sideBySide(a.screens) ? "side by side" : "one above the other"}`;
+    }
+    case "post": {
+      const { top, bottom } = a.post;
+      return `A post: the picture is ${Math.round((bottom - top) * 100)}% of the screenshot`;
     }
     case "blank": return a.mean < 60 ? "Almost completely dark" : a.mean > 200 ? "Almost completely white" : "Almost a single colour";
     case "broken": return a.error ? `Can't be opened: ${a.error}` : "Can't be opened";
@@ -521,6 +525,10 @@ class CleanupList {
             cls: "btn small", icon: "crop", onclick: () => onKeep(item.id, item.analysis.screens[i]),
             title: `Crop to the ${name} screen (the original goes to the Trash)`,
           })) : []),
+          onKeep && item.analysis?.post ? button("Keep the picture", {
+            cls: "btn small", icon: "crop", onclick: () => onKeep(item.id, item.analysis.post),
+            title: "Crop to the post's picture (the original goes to the Trash)",
+          }) : null,
           button("Trash", { cls: "btn small", icon: "trash", onclick: () => onTrash(item.id), title: "Move to the trash" })));
       this.rows.set(item.id, li);
       return li;

@@ -251,6 +251,11 @@ MIGRATIONS: list[str] = [
         scanned_at TEXT NOT NULL
     );
     """,
+    # 13 - screenshots of a post (Instagram and the like): the post's picture as a JSON
+    # [left, top, right, bottom] box (fractions), or NULL
+    """
+    ALTER TABLE media_analysis ADD COLUMN post TEXT;
+    """,
 ]
 
 

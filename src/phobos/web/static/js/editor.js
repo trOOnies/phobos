@@ -133,8 +133,9 @@ export class CropEditor {
 
     const trim = button("Trim black borders", { cls: "btn small", icon: "crop", onclick: () => this.#trim() });
     const reset = button("Reset", { cls: "btn small", icon: "restore", title: "Undo every change: crop, rotation and flips", onclick: () => this.#reset() });
-    // A screenshot of several monitors: one button per screen, once the analysis is in.
-    const screens = h("div.editor-tools", { role: "group", "aria-label": "Screens", hidden: true });
+    // A screenshot of several monitors: one button per screen, once the analysis is in; a
+    // screenshot of a post: one for its picture.
+    const screens = h("div.editor-tools", { role: "group", "aria-label": "Keep part", hidden: true });
 
     this.saveBtns = [
       button("Cancel", { onclick: () => this.cancel() }),
@@ -179,17 +180,22 @@ export class CropEditor {
   async #loadScreens(group) {
     let a;
     try { a = await api.get(`/api/media/${this.item.id}/analysis`); } catch { return; /* optional */ }
-    if (!this.open || !group.isConnected || !a.screens) return;
-    group.replaceChildren(...screenNames(a.screens).map((name, i) => h("button.btn.small", {
+    if (!this.open || !group.isConnected || !(a.screens || a.post)) return;
+    const keep = (s) => () => {
+      this.#reset();
+      this.rect = { l: s.left, t: s.top, r: s.right, b: s.bottom };
+      this.#draw();
+    };
+    const buttons = a.screens ? screenNames(a.screens).map((name, i) => h("button.btn.small", {
       type: "button", text: `${name[0].toUpperCase()}${name.slice(1)} screen`,
-      title: `Keep just the ${name} screen`,
-      onclick: () => {
-        const s = a.screens[i];
-        this.#reset();
-        this.rect = { l: s.left, t: s.top, r: s.right, b: s.bottom };
-        this.#draw();
-      },
-    })));
+      title: `Keep just the ${name} screen`, onclick: keep(a.screens[i]),
+    })) : [];
+    if (a.post) {
+      buttons.push(h("button.btn.small", {
+        type: "button", text: "Post's picture", title: "Keep just the picture of the post", onclick: keep(a.post),
+      }));
+    }
+    group.replaceChildren(...buttons);
     group.hidden = false;
   }
 

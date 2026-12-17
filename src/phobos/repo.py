@@ -1055,16 +1055,18 @@ def save_analysis(
     mean: float | None = None,
     stddev: float | None = None,
     screens: Sequence[Sequence[float]] | None = None,
+    post: Sequence[float] | None = None,
     error: str | None = None,
 ) -> None:
     left, top, right, bottom = crop if crop else (None, None, None, None)
     screens_json = json.dumps([[round(v, 4) for v in s] for s in screens]) if screens else None
+    post_json = json.dumps([round(v, 4) for v in post]) if post else None
     conn.execute(
         "INSERT OR REPLACE INTO media_analysis (media_id, sha256, version, crop_left, crop_top, "
-        "crop_right, crop_bottom, mean, stddev, screens, error, analyzed_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "crop_right, crop_bottom, mean, stddev, screens, post, error, analyzed_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (item["id"], item["sha256"], version, left, top, right, bottom, mean, stddev,
-         screens_json, error, now_iso()),
+         screens_json, post_json, error, now_iso()),
     )  # fmt: skip
 
 
@@ -1099,6 +1101,15 @@ CLEANUP: dict[str, tuple[str, str, str, str, str]] = {
         _VALID_ANALYSIS,
         # Photos from a camera are panoramas, not screenshots.
         "a.screens IS NOT NULL AND m.camera_make IS NULL AND m.camera_model IS NULL",
+        "m.taken_at DESC",
+    ),
+    "post": (
+        "Instagram posts",
+        "Screenshots of a post, with the app around its picture. Keep just the picture, "
+        "or move the whole thing to the trash.",
+        _VALID_ANALYSIS,
+        # Photos from a camera aren't screenshots.
+        "a.post IS NOT NULL AND m.camera_make IS NULL AND m.camera_model IS NULL",
         "m.taken_at DESC",
     ),
     "blank": (
@@ -1174,7 +1185,7 @@ def cleanup_items(
     cols = _M_COLUMNS
     extra = (
         ", a.crop_left, a.crop_top, a.crop_right, a.crop_bottom, a.mean, a.stddev, a.screens, "
-        "a.error"
+        "a.post, a.error"
     )
     if not CLEANUP[category][2]:
         extra = ""

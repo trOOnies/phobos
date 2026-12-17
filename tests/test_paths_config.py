@@ -108,6 +108,25 @@ def test_load_settings_env_and_overrides(tmp_path, monkeypatch):
     assert s.host == "127.0.0.1"
 
 
+def test_analysis_workers(tmp_path, monkeypatch):
+    def workers(n):
+        return Settings(
+            library_dir=tmp_path, data_dir=tmp_path, analysis_workers=n
+        ).analysis_workers
+
+    assert workers(3) == 3
+    assert workers(1) == 1
+    monkeypatch.setattr("phobos.config.os.cpu_count", lambda: 4)
+    assert workers(0) == 4  # automatic: one per core...
+    monkeypatch.setattr("phobos.config.os.cpu_count", lambda: 32)
+    assert workers(0) == 8  # ... up to 8
+    monkeypatch.setattr("phobos.config.os.cpu_count", lambda: None)
+    assert workers(0) == 1
+    for bad in (-1, 2.5, "4", True):
+        with pytest.raises(ValueError, match="analysis_workers"):
+            workers(bad)
+
+
 def test_load_settings_rejects_unknown_keys(tmp_path):
     cfg = tmp_path / "config.yaml"
     cfg.write_text("libary_dir: /typo\n")

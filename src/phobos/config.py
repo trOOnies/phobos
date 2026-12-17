@@ -35,6 +35,8 @@ DETECTOR_KINDS = ("faces",)
 # How a photo reaches a detection server: its pixels, or the path of a file it can read
 # (only for a server on this computer); auto: the path exactly when the server is local.
 DETECTOR_INPUTS = ("image", "path", "auto")
+# Photos Clean up checks at once when analysis_workers is left at 0 (automatic).
+MAX_AUTO_ANALYSIS_WORKERS = 8
 
 
 def is_local_url(url: str) -> bool:
@@ -67,6 +69,9 @@ class Settings:
     thumb_size: int = 360  # short side, px (grid tiles are square crops)
     preview_size: int = 2048  # long side, px (lightbox)
     import_workers: int = 4
+    # Photos Clean up checks at once (black borders, screens, posts...), each on a CPU
+    # core; 0 means automatic: one per core, up to MAX_AUTO_ANALYSIS_WORKERS.
+    analysis_workers: int = 0
     # Extra Host header values to accept (e.g. a LAN IP if you bind to 0.0.0.0).
     allowed_hosts: list[str] = field(default_factory=list)
     # Detection servers by what they find, e.g. {"faces": "http://127.0.0.1:8010/detect"}
@@ -83,6 +88,12 @@ class Settings:
         if unknown:
             raise ValueError(f"unknown detectors {sorted(unknown)}; known: {list(DETECTOR_KINDS)}")
         self.detectors = {k: str(v).strip() for k, v in self.detectors.items() if v}
+        if isinstance(self.analysis_workers, bool) or not isinstance(self.analysis_workers, int):
+            raise ValueError("analysis_workers must be a whole number (0 = automatic)")
+        if self.analysis_workers < 0:
+            raise ValueError("analysis_workers can't be negative (0 = automatic)")
+        if self.analysis_workers == 0:
+            self.analysis_workers = min(MAX_AUTO_ANALYSIS_WORKERS, os.cpu_count() or 1)
         if self.detector_input not in DETECTOR_INPUTS:
             raise ValueError(f"detector_input must be one of {list(DETECTOR_INPUTS)}")
         if self.detector_input == "path":
