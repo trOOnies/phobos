@@ -22,7 +22,7 @@ Throughout Phobos and this guide, **media** means a photo or a video: either kin
 
 ## What you can do
 
-- 🖼️ **Browse everything in one place**: your whole library, newest first, grouped by month.
+- 🖼️ **Browse everything in one place**: your whole library, newest first, grouped by the day each one was taken.
   Jump back to any year in one click, and switch between all items, only photos or only videos.
 - 🔍 **Look closer**: open any photo or video full screen and flip through with the arrow keys.
 - ❤️ **Favorites, albums and tags**: keep your best shots handy and group trips, birthdays or

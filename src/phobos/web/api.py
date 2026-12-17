@@ -197,8 +197,10 @@ def list_media(
 
 
 @router.get("/timeline")
-def timeline(conn: ConnDep, flt: FilterDep) -> list[dict[str, Any]]:
-    return repo.timeline(conn, flt)
+def timeline(
+    conn: ConnDep, flt: FilterDep, by: Literal["month", "day"] = "month"
+) -> list[dict[str, Any]]:
+    return repo.timeline(conn, flt, by)
 
 
 @router.get("/media/{media_id}")

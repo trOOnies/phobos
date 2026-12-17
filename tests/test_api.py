@@ -112,6 +112,11 @@ def test_timeline_and_jump_cursor(client: TestClient, seeded):
     tl = client.get("/api/timeline").json()
     assert tl[0] == {"month": "2022-01", "count": 1}
     assert [t["month"] for t in tl][1:] == ["2021-05", "2021-04", "2021-03", "2021-02", "2021-01"]
+    days = client.get("/api/timeline?by=day").json()
+    assert all(len(t["day"]) == 10 for t in days)
+    assert [t["day"][:7] for t in days] == [t["month"] for t in tl]  # one day per month here
+    assert sum(t["count"] for t in days) == sum(t["count"] for t in tl)
+    assert client.get("/api/timeline?by=week").status_code == 422
     # the UI jumps to a month with a cursor at the start of the following month
     r = client.get("/api/media?cursor=2021-04-01T00:00:00|0")
     assert ids_of(r) == seeded[3:]

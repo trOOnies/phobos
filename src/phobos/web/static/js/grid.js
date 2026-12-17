@@ -1,14 +1,14 @@
-// Month-grouped thumbnail grid with multi-select.
+// Thumbnail grid grouped by the date the media was taken, with multi-select.
 //
-// The whole timeline is laid out up front: one section per month, its thumbnails area sized
-// for the month's count (placeholders). A month's items are fetched only when its section
+// The whole timeline is laid out up front: one section per day, its thumbnails area sized
+// for the day's count (placeholders). A day's items are fetched only when its section
 // comes near the screen, so jumping to a date is just scrolling, and the scrollbar spans
 // everything.
 
 import { api } from "./api.js";
-import { formatDuration, formatMonth, h, icon, plural, toastError } from "./ui.js";
+import { formatDuration, formatLongDate, h, icon, plural, toastError } from "./ui.js";
 
-const PAGE = 500; // most items per request; neighboring small months share one
+const PAGE = 500; // most items per request; neighboring small days share one
 
 export class MediaGrid {
   /**
@@ -23,13 +23,13 @@ export class MediaGrid {
     this.onOpen = onOpen;
     this.onSelectionChange = onSelectionChange;
     this.emptyNode = empty;
-    this.items = []; // loaded items, newest first (months that aren't loaded yet are gaps)
+    this.items = []; // loaded items, newest first (days that aren't loaded yet are gaps)
     this.index = new Map(); // id -> item
     this.selected = new Set();
     this.anchor = null; // id of the last clicked item, for shift-range selection
-    this.timeline = []; // [{month, count}], newest first
-    this.months = new Map(); // "YYYY-MM" -> {section, tiles, countEl, count, pos, state, promise}
-    this.queue = new Set(); // months that came near the screen, fetched together
+    this.timeline = []; // [{day, count}], newest first
+    this.days = new Map(); // "YYYY-MM-DD" -> {section, tiles, countEl, count, pos, state, promise}
+    this.queue = new Set(); // days that came near the screen, fetched together
     this.flushing = null;
     this.headHeight = 0;
     this.tileSize = undefined; // thumbnail size at the last layout()
@@ -37,7 +37,7 @@ export class MediaGrid {
 
     this.el = h("div.grid-root");
     this.observer = new IntersectionObserver((entries) => {
-      for (const e of entries) if (e.isIntersecting) this.#want(e.target.dataset.month);
+      for (const e of entries) if (e.isIntersecting) this.#want(e.target.dataset.day);
     }, { rootMargin: "1600px 0px" });
     this.resizer = new ResizeObserver(() => this.layout());
     this.resizer.observe(this.el);
@@ -45,41 +45,41 @@ export class MediaGrid {
     this.el.addEventListener("keydown", (e) => this.#onKey(e));
   }
 
-  /** Lay out every month of the timeline (empty), then load what's on screen. Returns the timeline. */
+  /** Lay out every day of the timeline (empty), then load what's on screen. Returns the timeline. */
   async reset() {
     this.observer.disconnect();
     this.items = [];
     this.index.clear();
-    this.months.clear();
+    this.days.clear();
     this.queue.clear();
     this.clearSelection();
     this.el.replaceChildren();
-    this.timeline = await api.timeline(this.filter);
+    this.timeline = await api.timeline({ ...this.filter, by: "day" });
     if (!this.timeline.length) {
       if (this.emptyNode) this.el.append(this.emptyNode);
       return this.timeline;
     }
-    this.timeline.forEach(({ month, count }, pos) => {
+    this.timeline.forEach(({ day, count }, pos) => {
       const countEl = h("span.count", { text: plural(count, "item") });
-      const selectBtn = h("button.btn.select-month", { type: "button", text: "Select", dataset: { month } });
+      const selectBtn = h("button.btn.select-day", { type: "button", text: "Select", dataset: { day } });
       const tiles = h("div.tiles.pending");
-      const section = h("section.month", { dataset: { month } },
-        h("div.month-head", {}, h("h2", { text: formatMonth(month) }), countEl, selectBtn), tiles);
-      this.months.set(month, { section, tiles, countEl, count, pos, state: null, promise: null });
+      const section = h("section.day", { dataset: { day } },
+        h("div.day-head", {}, h("h2", { text: formatLongDate(`${day}T00:00:00`) }), countEl, selectBtn), tiles);
+      this.days.set(day, { section, tiles, countEl, count, pos, state: null, promise: null });
       this.el.append(section);
     });
     this.layout();
-    for (const m of this.months.values()) this.observer.observe(m.section);
+    for (const m of this.days.values()) this.observer.observe(m.section);
     return this.timeline;
   }
 
   /**
-   * Size the placeholders of months not loaded yet as if their thumbnails were there, so
+   * Size the placeholders of days not loaded yet as if their thumbnails were there, so
    * the page doesn't jump when they load. Call again when the width or tile size changes.
    */
   layout() {
     const width = this.el.clientWidth;
-    if (!width || !this.months.size) return;
+    if (!width || !this.days.size) return;
     const css = getComputedStyle(this.el);
     const tile = parseFloat(css.getPropertyValue("--tile")) || 180;
     const gap = parseFloat(css.getPropertyValue("--gap")) || 0;
@@ -88,12 +88,12 @@ export class MediaGrid {
     const resized = this.tileSize !== undefined && size !== this.tileSize;
     this.tileSize = size;
     if (!this.headHeight) {
-      const head = this.el.querySelector(".month-head");
+      const head = this.el.querySelector(".day-head");
       const hs = head && getComputedStyle(head);
       const measured = head ? head.getBoundingClientRect().height + parseFloat(hs.marginTop) + parseFloat(hs.marginBottom) : 0;
       if (measured) this.headHeight = measured;
     }
-    for (const m of this.months.values()) {
+    for (const m of this.days.values()) {
       const n = m.state === "loaded" ? m.tiles.childElementCount : m.count;
       const rows = Math.ceil(n / cols);
       const height = rows * size + Math.max(0, rows - 1) * gap;
@@ -107,10 +107,10 @@ export class MediaGrid {
       // Sections off screen aren't rendered (content-visibility): this is their size meanwhile.
       m.section.style.containIntrinsicSize = `${height + (this.headHeight || 40)}px`;
     }
-    // Off-screen months that were shown before keep the size they had then (Chrome remembers it
+    // Off-screen days that were shown before keep the size they had then (Chrome remembers it
     // for content-visibility: auto). Lay them out once at the new size so the page doesn't jump.
     if (resized && !this.relayout) {
-      const shown = [...this.months.values()].filter((m) => m.state === "loaded").map((m) => m.section);
+      const shown = [...this.days.values()].filter((m) => m.state === "loaded").map((m) => m.section);
       for (const s of shown) s.style.contentVisibility = "visible";
       this.relayout = requestAnimationFrame(() => requestAnimationFrame(() => {
         this.relayout = null;
@@ -119,19 +119,25 @@ export class MediaGrid {
     }
   }
 
-  /** Scroll to a month (the date rail). Its items load as it comes into view. */
+  /** Items in an album aren't listed here (the Library while "Show items in albums" is off). */
+  get hidesAlbumItems() {
+    return String(this.filter.in_album) === "false";
+  }
+
+  /** Scroll to the newest day of a month ("YYYY-MM", the date rail). Its items load as it comes into view. */
   scrollToMonth(month) {
-    this.months.get(month)?.section.scrollIntoView({ block: "start" });
+    const day = this.timeline.find((t) => t.day.startsWith(month) && this.days.has(t.day))?.day;
+    if (day) this.days.get(day).section.scrollIntoView({ block: "start" });
   }
 
   // ------------------------------------------------------------------ loading
 
-  #want(month) {
-    const m = this.months.get(month);
+  #want(day) {
+    const m = this.days.get(day);
     if (!m || m.state) return;
     m.state = "queued";
-    this.queue.add(month);
-    // Wait a tick so every month that appeared at once is fetched in as few requests as possible.
+    this.queue.add(day);
+    // Wait a tick so every day that appeared at once is fetched in as few requests as possible.
     this.flushing ??= Promise.resolve().then(() => this.#flush());
   }
 
@@ -139,29 +145,29 @@ export class MediaGrid {
     this.flushing = null;
     const runs = [];
     let run = null;
-    for (const { month } of this.timeline) {
-      const m = this.months.get(month);
-      if (!this.queue.has(month) || !m) { run = null; continue; }
-      if (!run || run.count + m.count > PAGE) runs.push(run = { months: [], count: 0 });
-      run.months.push(month);
+    for (const { day } of this.timeline) {
+      const m = this.days.get(day);
+      if (!this.queue.has(day) || !m) { run = null; continue; }
+      if (!run || run.count + m.count > PAGE) runs.push(run = { days: [], count: 0 });
+      run.days.push(day);
       run.count += m.count;
     }
     this.queue.clear();
-    return Promise.all(runs.map((r) => this.#load(r.months)));
+    return Promise.all(runs.map((r) => this.#load(r.days)));
   }
 
-  /** Fetch consecutive months (newest first) in one go. */
-  #load(months) {
-    const ms = months.map((mo) => this.months.get(mo));
+  /** Fetch consecutive days (newest first) in one go. */
+  #load(days) {
+    const ms = days.map((d) => this.days.get(d));
     const promise = (async () => {
-      const filter = { ...this.filter, from: `${months.at(-1)}-01`, to: monthAfter(months[0]) };
+      const filter = { ...this.filter, from: days.at(-1), to: dayAfter(days[0]) };
       let cursor = null;
       try {
         do {
           const page = await api.media(filter, cursor, PAGE);
-          if (this.months.get(months[0]) !== ms[0]) return; // the grid was reset meanwhile
+          if (this.days.get(days[0]) !== ms[0]) return; // the grid was reset meanwhile
           cursor = page.next_cursor;
-          this.#insert(page.items, months.at(-1));
+          this.#insert(page.items, days.at(-1));
         } while (cursor);
         for (const m of ms) {
           m.state = "loaded";
@@ -178,29 +184,29 @@ export class MediaGrid {
     return promise;
   }
 
-  /** Load ``month`` now if it isn't (the viewer walking past what's loaded). */
-  #ensure(month) {
-    const m = this.months.get(month);
+  /** Load ``day`` now if it isn't (the viewer walking past what's loaded). */
+  #ensure(day) {
+    const m = this.days.get(day);
     if (!m || m.state === "loaded") return Promise.resolve();
     if (m.promise) return m.promise;
-    this.queue.delete(month);
-    return this.#load([month]);
+    this.queue.delete(day);
+    return this.#load([day]);
   }
 
-  /** Put a page in place: ``items`` are newest first and all in or after ``oldestMonth``. */
-  #insert(items, oldestMonth) {
-    const fresh = items.filter((it) => !this.index.has(it.id) && this.months.has(monthOf(it)));
+  /** Put a page in place: ``items`` are newest first and all on or after ``oldestDay``. */
+  #insert(items, oldestDay) {
+    const fresh = items.filter((it) => !this.index.has(it.id) && this.days.has(dayOf(it)));
     if (!fresh.length) return;
-    let at = this.items.findIndex((it) => monthOf(it) < oldestMonth);
+    let at = this.items.findIndex((it) => dayOf(it) < oldestDay);
     if (at < 0) at = this.items.length;
     this.items.splice(at, 0, ...fresh);
     for (const item of fresh) {
       this.index.set(item.id, item);
-      this.months.get(monthOf(item)).tiles.append(this.#tile(item));
+      this.days.get(dayOf(item)).tiles.append(this.#tile(item));
     }
   }
 
-  /** The month after the oldest loaded item (the viewer reaching the end of what's loaded). */
+  /** The day after the oldest loaded item (the viewer reaching the end of what's loaded). */
   loadMore() {
     const next = this.#neighbor(this.items.at(-1), 1);
     return next ? this.#ensure(next) : Promise.resolve();
@@ -216,25 +222,25 @@ export class MediaGrid {
     return !!this.#neighbor(this.items[0], -1);
   }
 
-  /** Before stepping from ``id`` by ``delta`` (the viewer): load the next month if that crosses into it. */
+  /** Before stepping from ``id`` by ``delta`` (the viewer): load the next day if that crosses into it. */
   loadAround(id, delta) {
     const item = this.index.get(id);
     const at = this.items.indexOf(item);
     const step = this.items[at + delta];
-    if (step && monthOf(step) === monthOf(item)) return Promise.resolve(); // still inside its month
+    if (step && dayOf(step) === dayOf(item)) return Promise.resolve(); // still inside its day
     const next = this.#neighbor(item, delta);
     return next ? this.#ensure(next) : Promise.resolve();
   }
 
-  /** The closest month in direction ``delta`` from ``item``'s that isn't loaded, if it's next to it. */
+  /** The closest day in direction ``delta`` from ``item``'s that isn't loaded, if it's next to it. */
   #neighbor(item, delta) {
-    if (!item) return delta > 0 ? this.timeline.find((t) => this.months.get(t.month)?.state !== "loaded")?.month : null;
-    const m = this.months.get(monthOf(item));
+    if (!item) return delta > 0 ? this.timeline.find((t) => this.days.get(t.day)?.state !== "loaded")?.day : null;
+    const m = this.days.get(dayOf(item));
     if (!m) return null;
     for (let pos = m.pos + delta; pos >= 0 && pos < this.timeline.length; pos += delta) {
-      const other = this.months.get(this.timeline[pos].month);
+      const other = this.days.get(this.timeline[pos].day);
       if (!other) continue; // emptied (everything in it was trashed)
-      return other.state === "loaded" ? null : this.timeline[pos].month;
+      return other.state === "loaded" ? null : this.timeline[pos].day;
     }
     return null;
   }
@@ -273,19 +279,19 @@ export class MediaGrid {
       this.index.delete(id);
       this.selected.delete(id);
       const tile = this.tileFor(id);
-      const section = tile?.closest(".month");
+      const section = tile?.closest(".day");
       tile?.remove();
-      const m = section && this.months.get(section.dataset.month);
+      const m = section && this.days.get(section.dataset.day);
       if (!m) continue;
       m.count = Math.max(0, m.count - 1);
       m.countEl.textContent = plural(m.count, "item");
       if (!m.tiles.childElementCount) {
         this.observer.unobserve(section);
-        this.months.delete(section.dataset.month);
+        this.days.delete(section.dataset.day);
         section.remove();
       }
     }
-    if (!this.months.size && this.emptyNode) this.el.prepend(this.emptyNode);
+    if (!this.days.size && this.emptyNode) this.el.prepend(this.emptyNode);
     this.#selectionChanged();
   }
 
@@ -335,9 +341,9 @@ export class MediaGrid {
   }
 
   #onClick(e) {
-    const monthBtn = e.target.closest(".select-month");
-    if (monthBtn) {
-      const ids = this.items.filter((i) => i.taken_at.startsWith(monthBtn.dataset.month)).map((i) => i.id);
+    const dayBtn = e.target.closest(".select-day");
+    if (dayBtn) {
+      const ids = this.items.filter((i) => dayOf(i) === dayBtn.dataset.day).map((i) => i.id);
       const allOn = ids.every((id) => this.selected.has(id));
       for (const id of ids) this.#setSelected(id, !allOn);
       this.#selectionChanged();
@@ -420,7 +426,7 @@ export class MediaGrid {
 
 /**
  * The tile in the row above (dir -1) or below (dir 1) that sits closest to tiles[at]
- * horizontally. Rows can belong to different months.
+ * horizontally. Rows can belong to different days.
  */
 function nearestInRow(tiles, at, dir) {
   const here = tiles[at].getBoundingClientRect();
@@ -437,12 +443,11 @@ function nearestInRow(tiles, at, dir) {
   return best;
 }
 
-const monthOf = (item) => item.taken_at.slice(0, 7);
+const dayOf = (item) => item.taken_at.slice(0, 10);
 
-/** "2024-12" -> "2025-01-01" (the exclusive end of the month). */
-function monthAfter(month) {
-  let [y, m] = month.split("-").map(Number);
-  m += 1;
-  if (m > 12) { m = 1; y += 1; }
-  return `${y}-${String(m).padStart(2, "0")}-01`;
+/** "2024-12-31" -> "2025-01-01" (the exclusive end of the day). */
+function dayAfter(day) {
+  const [y, m, d] = day.split("-").map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  return next.toISOString().slice(0, 10);
 }

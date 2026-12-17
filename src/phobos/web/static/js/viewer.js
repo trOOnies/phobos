@@ -118,6 +118,9 @@ export class Viewer {
           if (!album) return;
           const r = await api.action([item.id], "add_to_album", { album_id: album.id });
           albumToast(album, { added: r.affected, onOpen: () => this.dialog.close() });
+          // A list that hides items in albums (the Library, unless "Show items in albums" is on)
+          // drops it, and the viewer moves on to the next one.
+          if (this.grid.hidesAlbumItems) return this.#removeCurrent(item);
           this.#loadDetail();
           return;
         }
@@ -134,17 +137,21 @@ export class Viewer {
             action: "Undo",
             onAction: () => this.onRestore([item.id]),
           });
-          const wasLast = this.idx >= this.grid.items.length - 1;
-          this.onRemove([item.id], this.grid);
-          if (!this.grid.items.length) return this.dialog.close();
-          if (wasLast) this.idx = this.grid.items.length - 1;
-          this.#render();
-          return;
+          return this.#removeCurrent(item);
         }
       }
     } catch (err) {
       toastError(err);
     }
+  }
+
+  /** ``item`` (the one on screen) left the list: show the next one, or the previous if it was last. */
+  #removeCurrent(item) {
+    const wasLast = this.idx >= this.grid.items.length - 1;
+    this.onRemove([item.id], this.grid);
+    if (!this.grid.items.length) return this.dialog.close();
+    if (wasLast) this.idx = this.grid.items.length - 1;
+    this.#render();
   }
 
   async #go(delta) {

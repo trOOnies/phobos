@@ -214,7 +214,14 @@ function albumItemsToggle() {
     input, h("span", { text: "Show items in albums" }));
 }
 
-function buildRail(rail, timeline, onJump) {
+/** The year and month rail. ``days`` is the grid's timeline ([{day, count}], newest first). */
+function buildRail(rail, days, onJump) {
+  const timeline = [];
+  for (const { day, count } of days) {
+    const month = day.slice(0, 7);
+    if (timeline.at(-1)?.month === month) timeline.at(-1).count += count;
+    else timeline.push({ month, count });
+  }
   if (timeline.length < 2) { rail.replaceChildren(); return; }
   const years = new Map();
   for (const t of timeline) {
@@ -538,7 +545,7 @@ function gridActions(grid, sel) {
       const r = await api.action(sel, "add_to_album", { album_id: album.id });
       albumToast(album, { added: r.affected, count: sel.length });
       // The library only lists items outside albums (unless the toggle is on).
-      if (current.ctx === "library" && !showAlbumItems) grid.remove(sel);
+      if (grid.hidesAlbumItems) grid.remove(sel);
       else grid.clearSelection();
     }),
     action("Tag", { icon: "tag" }, async () => {

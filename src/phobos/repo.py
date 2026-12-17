@@ -8,7 +8,7 @@ import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from phobos.db import transaction
 
@@ -183,11 +183,15 @@ def list_media(
     return items, next_cursor
 
 
-def timeline(conn: sqlite3.Connection, flt: MediaFilter) -> list[dict[str, Any]]:
+def timeline(
+    conn: sqlite3.Connection, flt: MediaFilter, by: Literal["month", "day"] = "month"
+) -> list[dict[str, Any]]:
+    """How many items there are per month ("YYYY-MM") or per day ("YYYY-MM-DD"), newest first."""
+    width = 7 if by == "month" else 10
     where, params = flt.where()
     rows = conn.execute(
-        f"SELECT substr(m.taken_at, 1, 7) AS month, COUNT(*) AS count FROM media m "
-        f"WHERE {where} GROUP BY month ORDER BY month DESC",
+        f"SELECT substr(m.taken_at, 1, {width}) AS {by}, COUNT(*) AS count FROM media m "
+        f"WHERE {where} GROUP BY {by} ORDER BY {by} DESC",
         params,
     )
     return [dict(r) for r in rows]
