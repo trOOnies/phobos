@@ -1,3 +1,8 @@
+# Use the tools in .venv when it exists, so it doesn't have to be activated first.
+ifneq ($(wildcard .venv/bin/python),)
+export PATH := $(CURDIR)/.venv/bin:$(PATH)
+endif
+
 .PHONY: help
 default: help
 
