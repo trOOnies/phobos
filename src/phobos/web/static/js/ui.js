@@ -95,9 +95,10 @@ export function debounce(fn, ms) {
 
 /**
  * A short message at the bottom of the page. ``timeout: 0`` keeps it until it's removed
- * (e.g. progress that updates). Returns the message's element.
+ * (e.g. progress that updates). ``sticky`` is for results the user has to see: it stays until
+ * dismissed, or until they go to another tab. Returns the message's element.
  */
-export function toast(message, { error = false, action, onAction, timeout = 5000 } = {}) {
+export function toast(message, { error = false, success = false, action, onAction, timeout = 5000, sticky = false } = {}) {
   const box = document.getElementById("toasts");
   // A modal <dialog> (like the viewer) covers - and makes inert - everything outside it,
   // so toasts go inside the topmost one while it's open.
@@ -106,17 +107,26 @@ export function toast(message, { error = false, action, onAction, timeout = 5000
     host.append(box);
     if (host !== document.body) host.addEventListener("close", () => document.body.append(box), { once: true });
   }
-  const el = h("div.toast", { class: error ? "toast error" : "toast" }, h("span", {}, message));
+  const el = h("div.toast", { class: `toast${error ? " error" : success ? " success" : ""}` }, h("span", {}, message));
   if (action) {
     el.append(h("button", { type: "button", text: action, onclick: () => { onAction?.(); el.remove(); } }));
   }
+  if (sticky) {
+    el.dataset.sticky = "1";
+    el.append(h("button.toast-close", { type: "button", "aria-label": "Dismiss", title: "Dismiss", onclick: () => el.remove() }, icon("close")));
+  }
+  const keep = sticky || !timeout;
+  if (keep) el.dataset.keep = "1";
   box.append(el);
-  // Make room by dropping the oldest messages, but never one that's kept open.
-  const extra = [...box.children].filter((t) => !t.dataset.keep).slice(0, Math.max(0, box.children.length - 3));
-  for (const t of extra) t.remove();
-  if (timeout) setTimeout(() => el.remove(), error ? Math.max(timeout, 8000) : timeout);
-  else el.dataset.keep = "1";
+  // Make room by dropping the oldest passing messages; the kept ones neither go nor count.
+  for (const t of [...box.children].filter((c) => !c.dataset.keep).slice(0, -3)) t.remove();
+  if (!keep) setTimeout(() => el.remove(), error ? Math.max(timeout, 8000) : timeout);
   return el;
+}
+
+/** Close the sticky messages: the user moved on to another tab. */
+export function dismissSticky() {
+  for (const t of document.querySelectorAll("#toasts [data-sticky]")) t.remove();
 }
 
 /**

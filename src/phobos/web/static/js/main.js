@@ -11,12 +11,12 @@ import { canConvert, convertItems, formatFilter, resumeConversions, setConversio
 import { exitApp } from "./exit.js";
 import { canFindFaces, facesToName, findFaces, resumeFaceJobs, setDetectors } from "./facefinder.js";
 import { MediaGrid } from "./grid.js";
-import { filesFromDrop, importAlbum, renderImport, uploader } from "./importer.js";
+import { filesFromDrop, importAlbum, renderImport, resumeImports, uploader } from "./importer.js";
 import { renderMetrics } from "./metrics.js";
 import { invalidatePeople, kindIcon, kindLabel, personForm, pickCover, renderPeople } from "./people.js";
 import { editPlace, invalidatePlaces, placeFilter, shortPlace } from "./places.js";
 import {
-  albumToast, button, confirmDialog, debounce, formatMonth, formatShortMonth, h, icon, plural, promptDialog,
+  albumToast, button, confirmDialog, debounce, dismissSticky, formatMonth, formatShortMonth, h, icon, plural, promptDialog,
   toast, toastError,
 } from "./ui.js";
 import { Viewer } from "./viewer.js";
@@ -826,6 +826,13 @@ listen(window, "phobos:library-changed", () => {
   if (["library", "photos", "videos", "favorites"].includes(parseRoute().name) && !current.grid?.selecting) render();
 });
 listen(window, "hashchange", render);
+// Going to another tab closes the results waiting to be read (moving within one doesn't).
+let lastTab = parseRoute().name;
+listen(window, "hashchange", () => {
+  const tab = parseRoute().name;
+  if (tab !== lastTab) dismissSticky();
+  lastTab = tab;
+});
 // A conversion finished: the converted copies take the originals' places.
 listen(window, "phobos:converted", () => {
   invalidatePeople();
@@ -850,4 +857,5 @@ api.get("/api/info").then((info) => {
   render();
   resumeFaceJobs();
   resumeConversions();
+  resumeImports();
 });

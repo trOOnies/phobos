@@ -5,7 +5,7 @@
 import { api, qs } from "./api.js";
 import { displayPath, showDuplicates } from "./duplicates.js";
 import { pickFolder } from "./folderpicker.js";
-import { button, formatBytes, formatDateTime, h, icon, plural, toast, toastError } from "./ui.js";
+import { button, formatBytes, formatDateTime, h, icon, plural, progressBar, toast, toastError } from "./ui.js";
 
 const MEDIA_EXT = new Set([
   "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "heic", "heif", "avif",
@@ -53,6 +53,59 @@ function ensureAlbum(album) {
   return album.creating;
 }
 
+// ------------------------------------------------------------------ results (survive navigation)
+
+const JOB_LABEL = { import: "Import", upload: "Unzip", rescan: "Rescan" };
+const isImportJob = (j) => j.kind in JOB_LABEL; // finding faces and converting show their own progress
+const following = new Set();
+
+/** Say how an import job ended, whatever tab is open by then. */
+function followImport(job) {
+  if (following.has(job.id)) return;
+  following.add(job.id);
+  let misses = 0;
+  const check = async () => {
+    let j;
+    try {
+      j = await api.get(`/api/jobs/${job.id}`);
+      misses = 0;
+    } catch (err) {
+      // Forgotten by a restarted server, or the server is gone (Exit).
+      if (err.status === 404 || ++misses >= 5) following.delete(job.id);
+      else setTimeout(check, 1000);
+      return;
+    }
+    if (!j.finished_at) {
+      setTimeout(check, 1000);
+      return;
+    }
+    following.delete(job.id);
+    showJobResult(j);
+    dispatchEvent(new CustomEvent("phobos:imports-changed"));
+    if (j.imported) dispatchEvent(new CustomEvent("phobos:library-changed"));
+  };
+  setTimeout(check, 300); // small imports are done almost at once
+}
+
+/** Follow the imports still running after the page is reloaded. */
+export async function resumeImports() {
+  try {
+    for (const job of await api.get("/api/jobs")) if (isImportJob(job) && !job.finished_at) followImport(job);
+  } catch { /* nothing to resume */ }
+}
+
+function showJobResult(j) {
+  const title = `${JOB_LABEL[j.kind]} ${j.status === "done" ? "finished" : j.status}`;
+  const text = `${title}${j.album_id ? ` (album “${j.album_name}”)` : ""}: ${plural(j.imported, "new item")}, `
+    + `${plural(j.duplicates, "duplicate")}, ${j.failed} failed`
+    + `${j.failed ? " (see Import history for the problems)" : ""}${j.message ? `. ${j.message}` : ""}`;
+  const trouble = j.status === "failed" || j.failed > 0 || !!j.message;
+  toast(text, {
+    sticky: true, error: trouble, success: !trouble && j.status === "done",
+    ...(j.duplicates ? { action: "Show duplicates", onAction: () => showDuplicates({ ...j, id: j.import_id }) } : {}),
+  });
+}
+
 // ------------------------------------------------------------------ uploader (survives navigation)
 
 class Uploader {
@@ -71,7 +124,7 @@ class Uploader {
     if (!wanted.length) return;
     if (album) {
       try { await ensureAlbum(album); } catch (err) {
-        toast(`Nothing was imported: couldn't create the album “${album.name}” (${err.message})`, { error: true });
+        toast(`Nothing was imported: couldn't create the album “${album.name}” (${err.message})`, { error: true, sticky: true });
         return;
       }
     }
@@ -113,7 +166,10 @@ class Uploader {
         .then((r) => {
           this.stats[r.status] = (this.stats[r.status] ?? 0) + 1;
           if (r.status === "error") this.stats.errors.push(`${r.name}: ${r.message}`);
-          if (r.status === "unpacking") dispatchEvent(new CustomEvent("phobos:jobs-changed"));
+          if (r.status === "unpacking") {
+            followImport(r.job);
+            dispatchEvent(new CustomEvent("phobos:jobs-changed"));
+          }
         })
         .catch((err) => {
           this.stats.error++;
@@ -141,7 +197,7 @@ class Uploader {
     const parts = [];
     if (s.unpacking < s.total) parts.push(`${plural(s.imported, "new item")}`);
     if (s.duplicate) parts.push(`${s.duplicate} already in library`);
-    if (s.error) parts.push(`${s.error} failed`);
+    if (s.error) parts.push(`${s.error} failed (listed on the Import page)`);
     if (s.unpacking) parts.push(`${plural(s.unpacking, "zip file")} unpacking in the background (progress on the Import page)`);
     // Everything went to one album: say so, and open that instead of the library.
     const [albumId, albumName] = s.albums.size === 1 ? [...s.albums][0] : [null];
@@ -152,7 +208,10 @@ class Uploader {
       const entry = this.entry;
       action = { action: "Show duplicates", onAction: () => showDuplicates(entry) };
     }
-    toast(`Upload finished${into}: ${parts.join(", ")}`, action);
+    toast(`Upload finished${into}: ${parts.join(", ")}`, {
+      // Only zips: the result comes when they're unpacked.
+      ...action, sticky: s.unpacking < s.total, error: s.error > 0, success: !s.error,
+    });
     dispatchEvent(new CustomEvent("phobos:library-changed"));
   }
 
@@ -205,8 +264,8 @@ export function renderImport(container, { onDispose, pickAlbum }) {
 
   const jobsBox = grid.querySelector("#jobs");
   let timer = null;
+  let disposed = false;
   let jobs = [];
-  let knownActive = new Set();
   const loadHistory = async () => {
     try {
       renderHistory(historyList, await api.get(`/api/imports${qs({ limit: 100 })}`), jobs);
@@ -216,38 +275,26 @@ export function renderImport(container, { onDispose, pickAlbum }) {
   };
   const poll = async () => {
     try {
-      // Finding faces is a job too, but it shows its own progress (see facefinder.js).
-      jobs = (await api.get("/api/jobs")).filter((j) => j.kind !== "faces");
-      renderJobs(jobsBox, jobs.filter((j) => !j.finished_at));
-      const active = new Set(jobs.filter((j) => !j.finished_at).map((j) => j.id));
-      let finished = false;
-      for (const id of knownActive) {
-        const j = jobs.find((x) => x.id === id);
-        if (j && j.finished_at) {
-          finished = true;
-          if (j.album_name && j.message) toast(j.message, { error: true });
-          toast(`${JOB_LABEL[j.kind] ?? "Import"} ${j.status}${j.album_id ? ` (album “${j.album_name}”)` : ""}: ${plural(j.imported, "new item")}, ${j.duplicates} duplicates, ${j.failed} errors`,
-            j.duplicates ? { action: "Show duplicates", onAction: () => showDuplicates({ ...j, id: j.import_id }) } : {});
-        }
-      }
-      if (finished) {
-        loadInfo(infoCard);
-        loadHistory();
-      }
-      knownActive = active;
-      timer = setTimeout(poll, active.size ? 1000 : 5000);
+      jobs = (await api.get("/api/jobs")).filter(isImportJob);
+      const active = jobs.filter((j) => !j.finished_at);
+      renderJobs(jobsBox, active);
+      active.forEach(followImport); // also those started elsewhere (another window)
+      clearTimeout(timer); // another poll may have finished meanwhile: keep a single timer
+      if (!disposed) timer = setTimeout(poll, active.length ? 1000 : 5000);
     } catch (err) {
       toastError(err);
     }
   };
-  const onImportsChanged = () => loadHistory();
-  const onJobsChanged = () => { clearTimeout(timer); poll(); };
+  const onJobsChanged = () => { clearTimeout(timer); return poll(); };
+  // The jobs first: the history shows their problems.
+  const onImportsChanged = () => { loadInfo(infoCard); onJobsChanged().then(loadHistory); };
   addEventListener("phobos:imports-changed", onImportsChanged);
   addEventListener("phobos:jobs-changed", onJobsChanged);
-  page.addEventListener("job-started", () => { clearTimeout(timer); poll(); });
+  page.addEventListener("job-started", onJobsChanged);
   poll().then(loadHistory);
   loadInfo(infoCard);
   onDispose(() => {
+    disposed = true;
     clearTimeout(timer);
     removeEventListener("phobos:imports-changed", onImportsChanged);
     removeEventListener("phobos:jobs-changed", onJobsChanged);
@@ -255,7 +302,6 @@ export function renderImport(container, { onDispose, pickAlbum }) {
 }
 
 const KIND_LABEL = { import: "Folder import", upload: "Browser upload", rescan: "Library rescan" };
-const JOB_LABEL = { import: "Import", upload: "Unzip", rescan: "Rescan" }; // running jobs
 
 function countsText(r) {
   return `${plural(r.imported, "new item")} · ${plural(r.duplicates, "duplicate")}`
@@ -332,20 +378,22 @@ function uploadCard() {
   zone.addEventListener("dragleave", () => zone.classList.remove("over"));
   zone.addEventListener("drop", () => zone.classList.remove("over")); // the window handler imports
 
-  const bar = h("div");
   const summary = h("div.upload-summary");
-  const progress = h("div.progress", { hidden: true }, bar);
+  const progress = progressBar("Uploading");
+  progress.el.hidden = true;
   const errors = h("details", { hidden: true }, h("summary", { text: "Errors" }), h("ul"));
   const dupBtn = button("Show duplicates", { cls: "btn small", hidden: true,
     onclick: () => uploader.entry && showDuplicates({ ...uploader.entry, duplicates: uploader.stats.duplicate }) });
   const render = (s) => {
     if (!s) return;
     dupBtn.hidden = !(s.duplicate && uploader.entry);
-    progress.hidden = false;
-    bar.style.width = `${s.bytes ? Math.min(100, (s.sent / s.bytes) * 100) : 100}%`;
-    summary.textContent = `${s.done}/${s.total} files (${formatBytes(s.sent)} of ${formatBytes(s.bytes)}) · `
+    const running = s.done < s.total;
+    progress.el.hidden = !running;
+    // Everything sent, but Phobos is still saving the last files: working, not stuck at 100%.
+    progress.set(s.sent < s.bytes ? s.sent / s.bytes : null);
+    summary.textContent = `${running ? "" : "Last upload: "}${s.done}/${s.total} files (${formatBytes(s.sent)} of ${formatBytes(s.bytes)}) · `
       + `${s.imported} new · ${s.duplicate} duplicates${s.skipped ? ` · ${s.skipped} skipped` : ""}${s.error ? ` · ${s.error} failed` : ""}`
-      + `${s.unpacking ? ` · ${plural(s.unpacking, "zip")} unpacking` : ""}`;
+      + `${s.unpacking ? ` · ${plural(s.unpacking, "zip")} ${running ? "unpacking" : "sent to unpack"}` : ""}`;
     errors.hidden = !s.errors.length;
     errors.querySelector("ul").replaceChildren(...s.errors.slice(-100).map((e) => h("li", { text: e })));
   };
@@ -356,7 +404,7 @@ function uploadCard() {
     h("h2", { text: "Upload from this browser" }),
     h("p", { text: "Files are copied into the library; your originals are not touched. Duplicates are detected and skipped. "
       + "Photos and videos inside .zip files are unpacked for you." }),
-    zone, progress, h("div.upload-foot", {}, summary, dupBtn), errors);
+    zone, progress.el, h("div.upload-foot", {}, summary, dupBtn), errors);
 }
 
 async function startImport(origin, path, recursive) {
@@ -368,8 +416,9 @@ async function startImport(origin, path, recursive) {
     if (album && !album.id) { album.id = job.album_id; albumChanged(); }
     toast(`Import started${job.album_id ? ` into “${job.album_name}”` : ""}: ${job.path}`);
     origin.dispatchEvent(new CustomEvent("job-started", { bubbles: true }));
+    followImport(job);
   } catch (err) {
-    toastError(err);
+    toast(`Nothing was imported: ${err.message}`, { error: true, sticky: true });
   }
 }
 
@@ -453,7 +502,7 @@ async function loadInfo(card) {
         icon: "restore",
         onclick: async () => {
           try {
-            await api.post("/api/rescan");
+            followImport(await api.post("/api/rescan"));
             toast("Rescan started");
             card.dispatchEvent(new CustomEvent("job-started", { bubbles: true }));
           } catch (err) {

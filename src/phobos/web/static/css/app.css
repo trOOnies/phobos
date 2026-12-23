@@ -14,6 +14,8 @@
   --accent-soft: light-dark(#f6dcea, #48203a);
   --danger: light-dark(#b3261e, #ff8a80);
   --danger-text: light-dark(#ffffff, #3b0805);
+  --ok: light-dark(#1f6b3b, #8fd9a8);
+  --ok-text: light-dark(#ffffff, #06240f);
   --focus: light-dark(#9b1b66, #f3a9d1);
   --tile-bg: light-dark(#e6e0e3, #241f27);
   --chart: light-dark(#9b1b66, #d0559a); /* single-series marks; validated against both surfaces */
@@ -444,13 +446,17 @@ dialog.wide { width: min(640px, calc(100vw - 32px)); }
 /* ------------------------------------------------------------------ toasts */
 
 .toasts { position: fixed; left: 50%; bottom: 20px; translate: -50% 0; z-index: 60;
-  display: grid; gap: 8px; justify-items: center; pointer-events: none; }
+  display: grid; gap: 8px; justify-items: center; pointer-events: none;
+  max-height: calc(100dvh - var(--topbar-h) - 40px); overflow-y: auto; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 10px 16px;
   border-radius: 10px; background: light-dark(#2a2329, #f0eaee); color: light-dark(#fff, #1d171b);
   box-shadow: var(--shadow); max-width: min(560px, calc(100vw - 32px)); }
 .toast.error { background: var(--danger); color: var(--danger-text); }
+.toast.success { background: var(--ok); color: var(--ok-text); }
 .toast button { border: 0; background: none; color: inherit; font-weight: 700; cursor: pointer;
   text-decoration: underline; padding: 0; }
+.toast .toast-close { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-right: -6px; }
+.toast-close svg { width: 18px; height: 18px; }
 .toast a { color: inherit; font-weight: 700; text-decoration: underline; }
 
 @media (prefers-reduced-motion: no-preference) {
