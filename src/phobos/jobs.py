@@ -47,6 +47,8 @@ class Job:
     path: str  # the folder or file; for uploads, a label like "Photos.zip (from the browser)"
     recursive: bool = True
     import_id: int | None = None  # row in the ``imports`` history table
+    album_id: int | None = None  # imports: the album everything goes into
+    album_name: str | None = None
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     status: str = "queued"  # queued | scanning | running | done | failed | cancelled
     total: int = 0
@@ -114,18 +116,24 @@ class JobManager:
             job.cancel_requested = True
         return job
 
-    def submit_import(self, path: Path, recursive: bool = True) -> Job:
-        """Import a folder, a photo or video, or a zip file."""
+    def submit_import(
+        self, path: Path, recursive: bool = True, *,
+        album_id: int | None = None, new_album: str | None = None,
+    ) -> Job:  # fmt: skip
+        """Import a folder, a photo or video, or a zip file, optionally into an album:
+        ``album_id``, or the one called ``new_album`` (created now if there is none)."""
         if not path.exists():
             raise FileNotFoundError(f"{path} does not exist")
         job = Job(kind="import", path=str(path), recursive=recursive)
+        self._set_album(job, album_id, new_album)
         return self._submit(job, lambda conn: self._run_import(job, conn, path, recursive))
 
-    def submit_uploaded_zip(self, path: Path, name: str) -> Job:
+    def submit_uploaded_zip(self, path: Path, name: str, *, album_id: int | None = None) -> Job:
         """Import a zip received from the browser, then delete it (it is our own temp copy)."""
         job = Job(kind="upload", path=f"{name} (from the browser)")
         self._temp_files[job.id] = path
         try:
+            self._set_album(job, album_id)
             return self._submit(
                 job, lambda conn: self._run_import(job, conn, path, recursive=True, shown_as=name)
             )
@@ -174,6 +182,18 @@ class JobManager:
         self._runner.shutdown(wait=True, cancel_futures=True)
 
     # ------------------------------------------------------------------ internals
+
+    def _set_album(self, job: Job, album_id: int | None, new_album: str | None = None) -> None:
+        if album_id is None and new_album is None:
+            return
+        with self.library.conn() as conn:
+            if album_id is None:
+                assert new_album is not None
+                album_id = repo.find_or_create_album(conn, new_album)
+            album = repo.get_album(conn, album_id)
+        if album is None:
+            raise LookupError("album not found")
+        job.album_id, job.album_name = album_id, album["name"]
 
     def _submit(self, job: Job, fn: JobFn, *, history: bool = True) -> Job:
         if history:
@@ -252,8 +272,30 @@ class JobManager:
                 repo.add_import_duplicate(conn, job.import_id, source, result.media_id)
             except sqlite3.Error:
                 log.exception("could not record duplicate %s", source)
+        if job.album_id is not None and result.media_id:
+            self._add_to_album(conn, job, result)
         if job.processed % SAVE_EVERY == 0:
             self._save(conn, job)  # progress survives a crash mid-import
+
+    @staticmethod
+    def _add_to_album(conn: sqlite3.Connection, job: Job, result: ImportResult) -> None:
+        assert job.album_id is not None and result.media_id
+        try:
+            if repo.add_import_to_album(conn, job.album_id, result.media_id):
+                return
+        except sqlite3.Error as exc:  # the file itself is safely imported
+            log.exception("could not add %s to album #%s", result.name, job.album_id)
+            if len(job.errors) < MAX_REPORTED_ERRORS:
+                job.errors.append(
+                    {"file": result.name, "error": f"imported, but not added to the album: {exc}"}
+                )
+            return
+        job.message = (
+            f"The album “{job.album_name}” was deleted during the import; "
+            "the rest went to the library only"
+        )
+        log.warning("album #%s was deleted during import #%s", job.album_id, job.import_id)
+        job.album_id = None
 
     def _process(
         self, job: Job, conn: sqlite3.Connection, tasks: list[Task], **import_kwargs: Any
@@ -295,8 +337,10 @@ class JobManager:
                 done = next(as_completed(futures))
                 self._record(conn, job, futures.pop(done), done.result())
                 if job.cancel_requested:
-                    for f in futures:
-                        f.cancel()
+                    # Files already being imported still finish: count them (and put them
+                    # in the album) too.
+                    for f in [f for f in futures if not f.cancel()]:
+                        self._record(conn, job, futures[f], f.result())
                     job.status = "cancelled"
                     return
                 nxt = next(pending, None)

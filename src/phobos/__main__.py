@@ -30,6 +30,10 @@ def _wait(manager: JobManager, job: Job) -> int:
         f"{job.skipped} skipped, {job.failed} failed"
         + (f", {job.missing} missing on disk" if job.missing else "")
     )
+    if job.album_id is not None:
+        print(f"album: {job.album_name}")
+    if job.message:
+        print(job.message, file=sys.stderr)
     manager.shutdown()
     return 0 if job.status == "done" else 1
 
@@ -41,11 +45,16 @@ def main(argv: list[str] | None = None) -> int:
     p_import = sub.add_parser("import", help="import a folder or file (Windows paths work too)")
     p_import.add_argument("path")
     p_import.add_argument("--no-recursive", action="store_true")
+    p_import.add_argument(
+        "--album", metavar="NAME", help="put everything in this album (created if it doesn't exist)"
+    )
     sub.add_parser("rescan", help="index files added to the library folder by hand")
     sub.add_parser("info", help="show configuration and library statistics")
     p_backup = sub.add_parser("backup-db", help="write a consistent copy of the database")
     p_backup.add_argument("dest")
     args = parser.parse_args(argv)
+    if args.command == "import" and args.album is not None and not args.album.strip():
+        parser.error("--album needs a name")
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     settings = load_settings(args.config)
@@ -70,7 +79,9 @@ def main(argv: list[str] | None = None) -> int:
 
     manager = JobManager(library)
     if args.command == "import":
-        job = manager.submit_import(normalize_input_path(args.path), not args.no_recursive)
+        job = manager.submit_import(
+            normalize_input_path(args.path), not args.no_recursive, new_album=args.album
+        )
     else:
         job = manager.submit_rescan()
     return _wait(manager, job)

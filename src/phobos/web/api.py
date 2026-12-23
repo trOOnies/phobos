@@ -926,14 +926,22 @@ def upload(
     last_modified: Annotated[int | None, Form()] = None,
     import_id: Annotated[int | None, Form()] = None,
     source: Annotated[str | None, Form(max_length=4096)] = None,
+    album_id: Annotated[int | None, Form()] = None,
 ) -> dict[str, Any]:
+    if album_id is not None:
+        with library.conn() as conn:
+            _require_album(conn, album_id)
+
     def write(dest: Path) -> None:
         with dest.open("wb") as out:
             shutil.copyfileobj(file.file, out, 1024 * 1024)
 
     if archives.is_archive(file.filename or ""):
-        return _upload_zip(library, jobs, file, write)
+        return _upload_zip(library, jobs, file, write, album_id)
     result = library.import_upload(write, file.filename or "upload", last_modified)
+    if album_id is not None and result.media_id:
+        with library.conn() as conn:
+            repo.add_import_to_album(conn, album_id, result.media_id)
     if import_id is not None:
         with library.conn() as conn:
             if repo.get_import(conn, import_id) is not None:
@@ -946,7 +954,11 @@ def upload(
 
 
 def _upload_zip(
-    library: Library, jobs: JobManager, file: UploadFile, write: Callable[[Path], None]
+    library: Library,
+    jobs: JobManager,
+    file: UploadFile,
+    write: Callable[[Path], None],
+    album_id: int | None,
 ) -> dict[str, Any]:
     """Keep an uploaded zip in scratch space and unpack it in a background job.
 
@@ -964,7 +976,10 @@ def _upload_zip(
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
-    job = jobs.submit_uploaded_zip(tmp, name)
+    try:
+        job = jobs.submit_uploaded_zip(tmp, name, album_id=album_id)
+    except LookupError as exc:  # deleted while the zip was being sent
+        raise HTTPException(404, str(exc)) from exc
     return {"status": "unpacking", "name": name, "media_id": None, "message": "",
             "job": job.as_dict()}  # fmt: skip
 
@@ -972,6 +987,19 @@ def _upload_zip(
 class ImportIn(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     recursive: bool = True
+    # Put everything in this album, or in one with this name (created when the import starts).
+    album_id: int | None = None
+    new_album: str | None = Field(None, max_length=200)
+
+    @model_validator(mode="after")
+    def _one_album(self) -> ImportIn:
+        if self.new_album is not None:
+            self.new_album = self.new_album.strip()
+            if not self.new_album:
+                raise ValueError("the new album needs a name")
+            if self.album_id is not None:
+                raise ValueError("give either album_id or new_album")
+        return self
 
 
 @router.post("/imports", status_code=202)
@@ -986,7 +1014,13 @@ def start_import(body: ImportIn, jobs: JobsDep, library: LibraryDep) -> dict[str
         raise HTTPException(
             400, "That folder is inside the library already - use 'Rescan library' instead."
         )
-    return jobs.submit_import(path, body.recursive).as_dict()
+    try:
+        job = jobs.submit_import(
+            path, body.recursive, album_id=body.album_id, new_album=body.new_album
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return job.as_dict()
 
 
 @router.get("/folders")

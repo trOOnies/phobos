@@ -11,7 +11,7 @@ import { canConvert, convertItems, formatFilter, resumeConversions, setConversio
 import { exitApp } from "./exit.js";
 import { canFindFaces, facesToName, findFaces, resumeFaceJobs, setDetectors } from "./facefinder.js";
 import { MediaGrid } from "./grid.js";
-import { filesFromDrop, renderImport, uploader } from "./importer.js";
+import { filesFromDrop, importAlbum, renderImport, uploader } from "./importer.js";
 import { renderMetrics } from "./metrics.js";
 import { invalidatePeople, kindIcon, kindLabel, personForm, pickCover, renderPeople } from "./people.js";
 import { editPlace, invalidatePlaces, placeFilter, shortPlace } from "./places.js";
@@ -105,7 +105,7 @@ async function render() {
       case "people":
         return route.id ? await personView(Number(route.id), search) : await renderPeople(view);
       case "import":
-        return renderImport(view, { onDispose: (fn) => current.disposers.push(fn) });
+        return renderImport(view, { pickAlbum, onDispose: (fn) => current.disposers.push(fn) });
       case "help":
         return await helpView(route.id);
       case "metrics":
@@ -659,14 +659,19 @@ listen(document.querySelector('[data-sel="clear"]'), "click", () => current.grid
 
 const ALBUM_MATCHES = 5;
 
-/** @param {{contains?: number[]}} opts  albums the item is already in (marked, not hidden) */
-async function pickAlbum({ contains = [] } = {}) {
+/**
+ * @param {{contains?: number[], create?: boolean, title?: string}} opts
+ *   contains: albums the item is already in (marked, not hidden);
+ *   create: false returns just {name} for a new album, for the caller to create later
+ */
+async function pickAlbum({ contains = [], create = true, title = "Add to album" } = {}) {
   const d = document.getElementById("album-picker");
   const list = d.querySelector("#album-choices");
   const matches = d.querySelector("#album-matches");
   const nameInput = d.querySelector("#album-new-name");
   const newBtn = d.querySelector("#album-new-btn");
   const albums = await api.get("/api/albums");
+  d.querySelector("#album-picker-title").textContent = title;
   const already = new Set(contains);
   const row = (a) => h("button", { type: "submit", value: `a:${a.id}` },
     a.cover_id ? h("img", { src: `/api/media/${a.cover_id}/thumb`, alt: "" }) : h("span.ph"),
@@ -689,7 +694,7 @@ async function pickAlbum({ contains = [] } = {}) {
     matches.replaceChildren(...found.slice(0, ALBUM_MATCHES).map(row));
     rovingTabs(matches);
     matches.hidden = !found.length;
-    newBtn.textContent = found.some((a) => rank(a) === 0) ? "Add" : "Create & add";
+    newBtn.textContent = found.some((a) => rank(a) === 0) ? (create ? "Add" : "Choose") : create ? "Create & add" : "Use new album";
   };
   nameInput.oninput = showMatches;
   showMatches();
@@ -707,7 +712,7 @@ async function pickAlbum({ contains = [] } = {}) {
   if (value !== "new" || !name) return null;
   // Typing the name of an existing album adds to it instead of creating a twin.
   return albums.find((a) => a.name.toLocaleLowerCase() === name.toLocaleLowerCase())
-    ?? { ...(await api.post("/api/albums", { name })), created: true };
+    ?? (create ? { ...(await api.post("/api/albums", { name })), created: true } : { name });
 }
 
 // Roving tabindex: only one album of a list is a Tab stop; arrows move between albums.
@@ -810,8 +815,9 @@ listen(window, "drop", async (e) => {
   e.preventDefault();
   dragDepth = 0;
   overlay.hidden = true;
+  const album = importAlbum(); // the one picked when dropping; reading folders takes a moment
   const files = await filesFromDrop(e.dataTransfer);
-  uploader.add(files);
+  uploader.add(files, album);
   if (parseRoute().name !== "import") location.hash = "#/import";
 });
 

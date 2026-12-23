@@ -89,6 +89,10 @@ make serve                   # or: phobos-web
   drop the zip on the page or it's in a folder you import. Suspicious zips (password-protected,
   "zip bombs", zips inside zips) are skipped safely.
 
+To put it all in an album, click **Choose album** at the top of the page before importing, and
+pick one or name a new one (it's created when the import starts). Media that was already in your
+library is added to the album too, unless it's in the Trash.
+
 When you're done, click the **door** in the top right corner to close Phobos. Next time,
 run `make serve` again.
 
@@ -147,6 +151,7 @@ Phobos also has a command line:
 ```bash
 phobos-web [--config FILE] [--host H] [--port P] [--reload]
 phobos import "C:\Users\you\Pictures\2019"    # same as the Import page
+phobos import ~/trip --album "Summer trip"    # into an album (created if needed)
 phobos rescan
 phobos info
 phobos backup-db DEST

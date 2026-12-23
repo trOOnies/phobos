@@ -829,6 +829,30 @@ def create_album(conn: sqlite3.Connection, name: str, description: str = "") -> 
     ).lastrowid
 
 
+def find_or_create_album(conn: sqlite3.Connection, name: str) -> int:
+    """The album with this name (whatever its case), or a new one, so no twin is made."""
+    name = name.strip()
+    with transaction(conn):
+        rows = conn.execute("SELECT id, name FROM albums ORDER BY updated_at DESC, id DESC")
+        for row in rows.fetchall():
+            if row["name"].casefold() == name.casefold():
+                return row["id"]
+        return create_album(conn, name)
+
+
+def add_import_to_album(conn: sqlite3.Connection, album_id: int, media_id: int) -> bool:
+    """Put a file an import brought in, or found already in the library, in an album.
+    What's in the Trash stays out. False if the album no longer exists."""
+    row = conn.execute("SELECT deleted_at FROM media WHERE id = ?", (media_id,)).fetchone()
+    if row is None or row["deleted_at"] is not None:
+        return True
+    try:
+        add_to_album(conn, album_id, [media_id])
+    except sqlite3.IntegrityError:  # the album was deleted while importing
+        return False
+    return True
+
+
 def update_album(conn: sqlite3.Connection, album_id: int, **fields: Any) -> bool:
     allowed = {"name", "description", "cover_media_id", "favorite"}
     fields = {k: v for k, v in fields.items() if k in allowed}

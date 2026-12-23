@@ -36,6 +36,23 @@ function describeBatch(files) {
   return `${parts.join(" + ")} (from the browser)`;
 }
 
+// ------------------------------------------------------------------ album to import into
+
+// What's picked on the Import page: {id, name}, {name} for an album that doesn't exist until an
+// import starts, or null. Every way of importing uses it; leaving the page forgets it.
+let target = null;
+export const importAlbum = () => target;
+const albumChanged = () => dispatchEvent(new CustomEvent("phobos:import-album"));
+
+/** Create a picked album that doesn't exist yet. Imports started meanwhile share it. */
+function ensureAlbum(album) {
+  if (album.id) return Promise.resolve(album);
+  album.creating ??= api.post("/api/albums", { name: album.name })
+    .then((a) => { album.id = a.id; albumChanged(); return album; })
+    .finally(() => { album.creating = null; });
+  return album.creating;
+}
+
 // ------------------------------------------------------------------ uploader (survives navigation)
 
 class Uploader {
@@ -46,14 +63,21 @@ class Uploader {
   entry = null; // that entry once known ({id, path, ...})
   listeners = new Set();
 
-  add(files) {
+  /** @param album  where the files go too: {id, name}, {name} for a new one, or null */
+  async add(files, album = null) {
     const wanted = [...files].filter((f) => isMedia(f) || isZip(f));
     const ignored = files.length - wanted.length;
     if (ignored) toast(`Ignoring ${plural(ignored, "file")} that aren't photos, videos or zip files`);
     if (!wanted.length) return;
+    if (album) {
+      try { await ensureAlbum(album); } catch (err) {
+        toast(`Nothing was imported: couldn't create the album “${album.name}” (${err.message})`, { error: true });
+        return;
+      }
+    }
     if (!this.stats || (!this.active && !this.queue.length)) {
       this.stats = { total: 0, done: 0, imported: 0, duplicate: 0, skipped: 0, error: 0, unpacking: 0,
-        bytes: 0, sent: 0, errors: [] };
+        bytes: 0, sent: 0, errors: [], albums: new Map() };
       this.entry = null;
       this.session = null;
     }
@@ -64,16 +88,17 @@ class Uploader {
       this.session = api.post("/api/uploads", { label: describeBatch(media) })
         .then((entry) => { this.entry = entry; return entry; }, () => null);
     }
+    this.stats.albums.set(album?.id ?? null, album?.name);
     this.stats.total += wanted.length;
     this.stats.bytes += wanted.reduce((s, f) => s + f.size, 0);
-    this.queue.push(...wanted);
+    this.queue.push(...wanted.map((file) => ({ file, album_id: album?.id })));
     this.#pump();
     this.#emit();
   }
 
   #pump() {
     while (this.active < CONCURRENCY && this.queue.length) {
-      const file = this.queue.shift();
+      const { file, album_id } = this.queue.shift();
       this.active++;
       let last = 0;
       const onProgress = (p) => {
@@ -82,8 +107,8 @@ class Uploader {
         this.#emit();
       };
       const sent = isZip(file)
-        ? api.upload(file, onProgress)
-        : this.session.then((entry) => api.upload(file, onProgress, { import_id: entry?.id, source: sourceOf(file) }));
+        ? api.upload(file, onProgress, { album_id })
+        : this.session.then((entry) => api.upload(file, onProgress, { import_id: entry?.id, source: sourceOf(file), album_id }));
       sent
         .then((r) => {
           this.stats[r.status] = (this.stats[r.status] ?? 0) + 1;
@@ -118,13 +143,16 @@ class Uploader {
     if (s.duplicate) parts.push(`${s.duplicate} already in library`);
     if (s.error) parts.push(`${s.error} failed`);
     if (s.unpacking) parts.push(`${plural(s.unpacking, "zip file")} unpacking in the background (progress on the Import page)`);
+    // Everything went to one album: say so, and open that instead of the library.
+    const [albumId, albumName] = s.albums.size === 1 ? [...s.albums][0] : [null];
+    const into = albumId && s.imported + s.duplicate + s.unpacking ? ` (album “${albumName}”)` : "";
     let action = {};
-    if (s.imported) action = { action: "View", onAction: () => { location.hash = "#/library"; } };
+    if (s.imported) action = { action: "View", onAction: () => { location.hash = albumId ? `#/albums/${albumId}` : "#/library"; } };
     else if (s.duplicate && this.entry) {
       const entry = this.entry;
       action = { action: "Show duplicates", onAction: () => showDuplicates(entry) };
     }
-    toast(`Upload finished: ${parts.join(", ")}`, action);
+    toast(`Upload finished${into}: ${parts.join(", ")}`, action);
     dispatchEvent(new CustomEvent("phobos:library-changed"));
   }
 
@@ -161,7 +189,7 @@ export async function filesFromDrop(dataTransfer) {
 
 // ------------------------------------------------------------------ page
 
-export function renderImport(container, { onDispose }) {
+export function renderImport(container, { onDispose, pickAlbum }) {
   const page = h("div.page");
   container.replaceChildren(page);
   page.append(h("div.page-head", {}, h("h1", { text: "Import" })));
@@ -173,7 +201,7 @@ export function renderImport(container, { onDispose }) {
     h("p", { text: "Every folder import, browser upload and rescan, with the folder it came from. Kept across restarts." }),
     historyList);
   const grid = h("div.import-grid", {}, uploadCard(), folderCard(), infoCard, historyCard);
-  page.append(grid);
+  page.append(albumCard(pickAlbum, onDispose), grid);
 
   const jobsBox = grid.querySelector("#jobs");
   let timer = null;
@@ -197,7 +225,8 @@ export function renderImport(container, { onDispose }) {
         const j = jobs.find((x) => x.id === id);
         if (j && j.finished_at) {
           finished = true;
-          toast(`${JOB_LABEL[j.kind] ?? "Import"} ${j.status}: ${plural(j.imported, "new item")}, ${j.duplicates} duplicates, ${j.failed} errors`,
+          if (j.album_name && j.message) toast(j.message, { error: true });
+          toast(`${JOB_LABEL[j.kind] ?? "Import"} ${j.status}${j.album_id ? ` (album “${j.album_name}”)` : ""}: ${plural(j.imported, "new item")}, ${j.duplicates} duplicates, ${j.failed} errors`,
             j.duplicates ? { action: "Show duplicates", onAction: () => showDuplicates({ ...j, id: j.import_id }) } : {});
         }
       }
@@ -256,9 +285,41 @@ function renderHistory(list, rows, jobs) {
   }));
 }
 
+/** Which album the next imports go into; applies to every way of importing on this page. */
+function albumCard(pickAlbum, onDispose) {
+  const status = h("p", { role: "status" });
+  const choose = button("Choose album", { icon: "album", onclick: async () => {
+    try {
+      const album = await pickAlbum({ create: false, title: "Import into an album" });
+      if (album && choose.isConnected) { target = { id: album.id, name: album.name }; render(); }
+    } catch (err) {
+      toastError(err);
+    }
+  } });
+  const clear = button("Don't use an album", { onclick: () => {
+    target = null;
+    render();
+    choose.focus(); // this button just disappeared
+  } });
+  const render = () => {
+    choose.querySelector("span").textContent = target ? "Change album" : "Choose album";
+    clear.hidden = !target;
+    status.replaceChildren(...(!target
+      ? ["Optional: pick an album, or name a new one, before importing. Everything you import from this page goes into it."]
+      : target.id
+        ? ["Everything you import from this page goes into ", h("strong", { text: target.name }), ", also what was already in your library."]
+        : ["The new album ", h("strong", { text: target.name }), " is created when the import starts, and everything you import from this page goes into it."]));
+  };
+  render();
+  addEventListener("phobos:import-album", render);
+  onDispose(() => { removeEventListener("phobos:import-album", render); target = null; });
+  return h("section.card.import-album", {},
+    h("div", {}, h("h2", { text: "Album" }), status), h("div.row", {}, choose, clear));
+}
+
 function uploadCard() {
   const fileInput = h("input", { type: "file", multiple: true, accept: "image/*,video/*,.heic,.heif,.zip", hidden: true });
-  fileInput.addEventListener("change", () => { uploader.add([...fileInput.files]); fileInput.value = ""; });
+  fileInput.addEventListener("change", () => { uploader.add([...fileInput.files], target); fileInput.value = ""; });
   const zone = h("div.dropzone", {},
     icon("import"),
     h("strong", { text: "Drag photos, videos, whole folders or .zip files here" }),
@@ -299,9 +360,13 @@ function uploadCard() {
 }
 
 async function startImport(origin, path, recursive) {
+  const album = target;
   try {
-    const job = await api.post("/api/imports", { path, recursive });
-    toast(`Import started: ${job.path}`);
+    await album?.creating; // a new album an upload is creating right now
+    const into = !album ? {} : album.id ? { album_id: album.id } : { new_album: album.name };
+    const job = await api.post("/api/imports", { path, recursive, ...into });
+    if (album && !album.id) { album.id = job.album_id; albumChanged(); }
+    toast(`Import started${job.album_id ? ` into “${job.album_name}”` : ""}: ${job.path}`);
     origin.dispatchEvent(new CustomEvent("job-started", { bubbles: true }));
   } catch (err) {
     toastError(err);
@@ -351,6 +416,7 @@ function renderJobs(box, jobs) {
           onclick: async () => { try { await api.post(`/api/jobs/${j.id}/cancel`); } catch (err) { toastError(err); } },
         }) : null),
       h("div.path", { text: displayPath(j.path) }),
+      j.album_id ? h("div.stats", { text: `Into the album “${j.album_name}”` }) : null,
       running ? h("div.progress", {}, h("div", { style: `width:${pct}%` })) : null,
       h("div.stats", { text: `${j.processed}/${j.total || "?"} processed · ${j.imported} new · ${j.duplicates} duplicates`
         + `${j.skipped ? ` · ${j.skipped} skipped` : ""}${j.failed ? ` · ${j.failed} failed` : ""}${j.missing ? ` · ${j.missing} missing on disk` : ""}` }),
