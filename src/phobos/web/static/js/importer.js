@@ -1,5 +1,5 @@
 // Import page: browser uploads (drag & drop, file/folder pickers) and server-side
-// folder imports (paths like C:\Users\me\Pictures or /mnt/c/... ). Zip files are
+// folder imports (paths like C:\Users\me\Pictures or /mnt/c/... under WSL). Zip files are
 // opened by the server in both cases: an uploaded zip becomes its own background job.
 
 import { api, qs } from "./api.js";
@@ -429,10 +429,10 @@ async function chooseAndImport(origin) {
 
 function folderCard() {
   const input = h("input", { type: "text", name: "path", required: true, spellcheck: false,
-    placeholder: "C:\\Users\\you\\Pictures  or  /mnt/c/Users/you/Pictures" });
+    placeholder: "C:\\Users\\you\\Pictures" });
   const recursive = h("input", { type: "checkbox", checked: true });
   const form = h("form", {},
-    h("label.field", {}, h("span", { text: "Folder path (Windows or Linux)" }),
+    h("label.field", {}, h("span", { text: "Folder path" }),
       h("div.row.nowrap", {}, input, button("Browse…", { icon: "folder", onclick: async () => {
         const picked = await pickFolder(input.value.trim());
         if (!picked) return;

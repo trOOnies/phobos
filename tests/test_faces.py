@@ -423,7 +423,7 @@ def test_a_local_detector_can_get_the_path_instead(
     for mid in (turned, heic):
         client.post(f"/api/media/{mid}/detect")
     turned_req, heic_req = detector.requests[1:]
-    assert "/cache/previews/" in turned_req["path"]
+    assert "/cache/previews/" in Path(turned_req["path"]).as_posix()
     assert (turned_req["width"], turned_req["height"], turned_req["format"]) == (48, 64, "WEBP")
     assert (heic_req["width"], heic_req["height"], heic_req["format"]) == (64, 48, "WEBP")
 

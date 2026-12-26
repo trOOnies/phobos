@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import time
 from pathlib import Path
 
@@ -481,7 +482,7 @@ def test_unfinished_imports_marked_interrupted_on_start(no_ffmpeg):
     with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}) as c:
         entry = next(h for h in c.get("/api/imports").json() if h["id"] == stale)
     assert entry["status"] == "interrupted" and entry["finished_at"]
-    assert entry["windows_path"] == "C:\\Photos"
+    assert entry["windows_path"] == (None if os.name == "nt" else "C:\\Photos")
 
 
 def test_rescan_endpoint(client: TestClient, no_ffmpeg):
@@ -511,7 +512,7 @@ def test_folders_endpoint(client: TestClient, src_dir: Path, no_ffmpeg):
     assert body["dirs"] == [{"name": "Trip", "path": str(src_dir / "Trip")}]
     assert body["media_files"] == 1
     assert body["inside_library"] is False
-    assert body["roots"][-1]["label"] == "Linux home"
+    assert body["roots"][-1]["label"] in ("Linux home", "Your user folder")
 
     assert client.get("/api/folders", params={"path": str(no_ffmpeg.library_dir)}).json()[
         "inside_library"

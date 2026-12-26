@@ -100,8 +100,9 @@ def test_hostile_entry_names_never_escape(library: Library, tmp_path: Path):
     )
     job = import_zip(library, path)
     assert (job.imported, job.failed) == (1, 2)  # ".." is refused, absolute names are tolerated
-    assert {e["file"] for e in job.errors} == {
-        "evil.zip/../../escape.jpg", "evil.zip/..\\..\\win.jpg"
+    # On Windows, zipfile already turns the \\ of the names into /.
+    assert {e["file"].replace("\\", "/") for e in job.errors} == {
+        "evil.zip/../../escape.jpg", "evil.zip/../../win.jpg"
     }  # fmt: skip
     assert all("suspicious" in e["error"] for e in job.errors)
     names = ("escape.jpg", "abs.jpg", "win.jpg")

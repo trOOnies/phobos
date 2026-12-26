@@ -61,9 +61,43 @@ MP4, MOV, WebM, MKV, AVI, 3GP and MTS videos.
 
 ## Getting started
 
-Phobos is made for **Windows with Ubuntu on WSL**, and should feel at home on other Linux systems too.
+### Windows
 
-**1. Install it** (only the first time). In the Ubuntu terminal, inside the Phobos folder:
+No WSL, Docker or `make` needed.
+
+1. **Install Git and Python**, once (skip this if you have them). Open **PowerShell** and run:
+
+   ```powershell
+   winget install Git.Git Python.Python.3.13
+   winget install Gyan.FFmpeg      # optional: thumbnails and details for videos
+   ```
+
+2. **Get Phobos.** Close PowerShell and open it again. It starts in your user folder, a good
+   place for Phobos (avoid *Documents* if OneDrive syncs it). Run:
+
+   ```powershell
+   git clone https://github.com/trOOnies/phobos.git phobos-app
+   ```
+
+   The folder is called `phobos-app` because `Phobos`, in your user folder, is where your photos
+   go.
+
+3. **Start it.** In the new `phobos-app` folder, double-click **`Start Phobos.bat`**. The first
+   time it installs Phobos (a minute or so). Then Phobos opens in your browser.
+
+Leave the black window open while you use Phobos: the **door**, at the top right of the app, stops
+Phobos and closes the window.
+
+- **Next time**, just double-click `Start Phobos.bat`. For a shortcut on the desktop, right-click
+  it and pick *Send to* > *Desktop (create shortcut)*.
+- **To update**, close Phobos and double-click **`Update Phobos.bat`**.
+- **If another program uses its port**, `Start Phobos.bat` says so: start it from PowerShell, in
+  the `phobos-app` folder, with `& '.\Start Phobos.bat' --port 8006`.
+
+### Linux (and WSL)
+
+**1. Install it** (only the first time). In the terminal (the Ubuntu one, on WSL), inside the
+Phobos folder:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -74,12 +108,25 @@ sudo apt install ffmpeg      # optional: thumbnails and details for videos
 **2. Start it:**
 
 ```bash
-make serve                   # or: phobos-web
+make serve                   # or: phobos-web (--open opens the browser too)
 ```
 
-**3. Open <http://localhost:8005>** in Firefox, Chrome or Edge on Windows.
+**3. Open <http://localhost:8005>** in Firefox, Chrome or Edge (on Windows, if you use WSL).
 
-**4. Bring in your photos** from the **Import** page:
+### Both on the same computer
+
+A copy on Windows and one in WSL each have **their own library**. To have the photos of one in
+the other, import its library folder there (from Windows, the one of WSL is at
+`\\wsl.localhost\<your distro>\home\<you>\Phobos`): dates come along, but albums, people and
+tags don't. Don't make both use the same `data_dir`: SQLite can't share it safely between Windows
+and WSL.
+
+Windows also sees what runs in WSL: if the WSL copy is already running on the same port,
+`Start Phobos.bat` opens that one. Use another port to run both at once.
+
+### Bring in your photos
+
+From the **Import** page:
 
 - **Choose folder** lets you pick a folder on your computer. Your Pictures and OneDrive
   folders and every Windows drive are one click away.
@@ -94,37 +141,45 @@ pick one or name a new one (it's created when the import starts). Media that was
 library is added to the album too, unless it's in the Trash.
 
 When you're done, click the **door** in the top right corner to close Phobos. Next time,
-run `make serve` again.
+start it the same way.
 
 ## Where your photos are kept
 
 | What | Where (by default) | |
 |------|--------------------|---|
-| Your library | `~/Phobos` | Ordinary folders by year and month. You can open them without Phobos. |
-| Albums, tags, favorites and thumbnails | `~/.local/share/phobos` | Phobos' database and picture cache. |
+| Your library | `~/Phobos` (on Windows, `C:\Users\you\Phobos`) | Ordinary folders by year and month. You can open them without Phobos. |
+| Albums, tags, favorites and thumbnails | `~/.local/share/phobos` (on Windows, `C:\Users\you\AppData\Local\phobos`) | Phobos' database and picture cache. |
 
-From Windows, the library is at `\\wsl.localhost\<your distro>\home\<you>\Phobos`. The
+If you use WSL, from Windows the library is at `\\wsl.localhost\<your distro>\home\<you>\Phobos`. The
 Import and Help pages show you the exact path.
 
 ### Please keep a backup
 
+Copy your library and database somewhere safe from time to time. On Windows, copy the `Phobos`
+folder of your user folder with Explorer, and the database from PowerShell, in the `phobos-app`
+folder:
+
+```powershell
+.venv\Scripts\phobos backup-db D:\Backups\phobos.db      # safe while Phobos is running
+```
+
 The Ubuntu side of WSL lives in a single virtual disk file that Windows backup tools
-(File History, OneDrive) don't see. Copy your library and database somewhere safe from
-time to time:
+(File History, OneDrive) don't see, so there it matters even more:
 
 ```bash
 phobos backup-db ~/backups/phobos-$(date +%F).db   # safe while Phobos is running
 rsync -a ~/Phobos/ /mnt/d/Backups/Phobos/          # your photos and videos
 ```
 
-Prefer to keep the photos on a Windows drive? Create `~/.config/phobos/config.yaml` with:
+Prefer to keep the photos on another drive? Create `~/.config/phobos/config.yaml` (on Windows,
+`C:\Users\you\.config\phobos\config.yaml`) with:
 
 ```yaml
-library_dir: /mnt/d/Phobos
+library_dir: D:\Phobos        # under WSL: /mnt/d/Phobos
 ```
 
-Importing gets a little slower, but browsing stays fast. The database always stays on
-the Ubuntu side, where it is quick and reliable.
+Under WSL, importing gets a little slower, but browsing stays fast, and the database always
+stays on the Ubuntu side, where it is quick and reliable.
 
 Added files to the library folder by hand, or lost the database? **Rescan library** on the
 Import page finds new files and rebuilds what it can. Albums, tags and favorites only
@@ -149,13 +204,15 @@ list (library location, port, thumbnail size, time zone...). Copy it to
 Phobos also has a command line:
 
 ```bash
-phobos-web [--config FILE] [--host H] [--port P] [--reload]
+phobos-web [--config FILE] [--host H] [--port P] [--open] [--reload]
 phobos import "C:\Users\you\Pictures\2019"    # same as the Import page
 phobos import ~/trip --album "Summer trip"    # into an album (created if needed)
 phobos rescan
 phobos info
 phobos backup-db DEST
 ```
+
+On Windows, run it from PowerShell, in the `phobos-app` folder, as `.venv\Scripts\phobos`.
 
 ## Finding faces
 
@@ -247,6 +304,10 @@ make lint      # ruff check --fix
 make format    # ruff format
 make check     # all of the above, without modifying files
 ```
+
+GitHub Actions runs the tests and the linter on Linux and Windows, with Python 3.10 and 3.13
+(`.github/workflows/tests.yml`). The `.bat` files are checked out with Windows line endings,
+which `cmd` needs, whatever the system (`.gitattributes`).
 
 ## License
 

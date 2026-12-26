@@ -32,13 +32,22 @@ from pydantic import BaseModel, Field, model_validator
 from phobos import __version__, analysis, archives, detect, formats, repo
 from phobos.jobs import JobManager
 from phobos.library import EditError, Library
-from phobos.paths import browse_roots, list_folder, normalize_input_path, to_windows_path
+from phobos.paths import (
+    WINDOWS,
+    browse_roots,
+    list_folder,
+    normalize_input_path,
+    to_windows_path,
+)
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api")
 
 IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
+# Under WSL a path may be right for Windows and not be there.
+NOT_VISIBLE = "" if WINDOWS else " (or isn't visible from Linux)"
+
 VIDEO_PLACEHOLDER = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">'
     '<rect width="160" height="160" fill="#2a2a32"/>'
@@ -1009,7 +1018,7 @@ def start_import(body: ImportIn, jobs: JobsDep, library: LibraryDep) -> dict[str
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if not path.exists():
-        raise HTTPException(404, f"{path} does not exist (or isn't visible from Linux)")
+        raise HTTPException(404, f"{path} does not exist{NOT_VISIBLE}")
     if path.is_relative_to(library.settings.library_dir):
         raise HTTPException(
             400, "That folder is inside the library already - use 'Rescan library' instead."
@@ -1033,7 +1042,7 @@ def folders(library: LibraryDep, path: str | None = None) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if not target.is_dir():
-        raise HTTPException(404, f"{target} is not a folder (or isn't visible from Linux)")
+        raise HTTPException(404, f"{target} is not a folder{NOT_VISIBLE}")
     try:
         listing = list_folder(target)
     except PermissionError as exc:

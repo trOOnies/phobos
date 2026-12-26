@@ -1,0 +1,4 @@
+# The same line endings in every checkout, Windows or not
+* text=auto eol=lf
+# But the batch files: cmd misreads them without CRLF
+*.bat text eol=crlf

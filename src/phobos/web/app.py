@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import mimetypes
 import os
 import signal
 from collections.abc import AsyncIterator
@@ -40,13 +41,23 @@ class DevStaticFiles(StaticFiles):
 
 RELOAD_ENV = "PHOBOS_RELOAD"
 
+# Windows takes these from its registry, where some are missing and other programs may have
+# changed the rest. Browsers refuse scripts and styles that come as plain text.
+for suffix, media_type in {
+    ".js": "text/javascript",
+    ".css": "text/css",
+    ".svg": "image/svg+xml",
+}.items():
+    mimetypes.add_type(media_type, suffix)
+
 
 def stop_server() -> None:
     """Ask uvicorn to shut down gracefully, as if Ctrl+C was pressed in its terminal.
 
     With ``--reload`` the app runs in a worker process under a reloader that would
     just keep waiting for file changes, so the reloader is stopped instead (it then
-    stops the worker).
+    stops the worker). Without it, ``phobos.web.__main__`` sets ``app.state.stop_server``
+    to ask the server itself: on Windows a signal ends the process on the spot.
     """
     target = os.getppid() if os.environ.get(RELOAD_ENV) == "1" else os.getpid()
     os.kill(target, signal.SIGTERM)
@@ -74,7 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         library.close()
 
     app = FastAPI(title="Phobos", version=__version__, lifespan=lifespan)
-    app.state.stop_server = stop_server  # swapped out in tests
+    app.state.stop_server = stop_server  # swapped out by __main__ and in tests
 
     # The server only listens on localhost, but any web page open in the browser
     # can still send requests to it. Two cheap defences:

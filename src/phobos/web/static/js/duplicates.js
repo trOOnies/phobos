@@ -13,6 +13,7 @@ const moreBtn = dialog.querySelector("#dup-more");
 
 /** "/mnt/c/Users/me/x.jpg" -> "C:\Users\me\x.jpg"; other paths unchanged. */
 export function displayPath(path) {
+  if (/^[a-z]:\\/i.test(path)) return path.replaceAll("/", "\\"); // a zip's inner folders
   const m = /^\/mnt\/([a-z])(?:\/(.*))?$/i.exec(path);
   return m ? `${m[1].toUpperCase()}:\\${(m[2] ?? "").replaceAll("/", "\\")}` : path;
 }
@@ -42,7 +43,10 @@ let state = null;
 // Paths inside the imported folder read better relative to it ("Trip/IMG_1.jpg").
 function shortSource(source) {
   const base = state.base;
-  return base && source.startsWith(`${base}/`) ? source.slice(base.length + 1) : displayPath(source);
+  if (!base || !source.startsWith(base)) return displayPath(source);
+  const rest = source.slice(base.length);
+  if (/[\\/]$/.test(base)) return rest; // a whole drive: "D:\"
+  return /^[\\/]/.test(rest) ? rest.slice(1) : displayPath(source);
 }
 
 async function loadPage() {

@@ -1,25 +1,28 @@
 # Phobos configuration. Copy to ~/.config/phobos/config.yaml (picked up automatically),
 # or point to it with `--config path` / the PHOBOS_CONFIG environment variable.
+# On Windows, ~ is your user folder: C:\Users\you\.config\phobos\config.yaml.
 # Every key is optional; the values below are the defaults.
 
 # Where original files are stored, as YYYY/MM/<date>_<hash>.<ext>.
-# Keep it on the Linux side for speed, or use a Windows drive (e.g. /mnt/d/Phobos)
-# if you want the files to live outside the WSL virtual disk. Browsing stays fast
-# either way because thumbnails come from data_dir.
+# On Windows, any drive (e.g. D:\Phobos). Under WSL, keep it on the Linux side for speed, or
+# use a Windows drive (e.g. /mnt/d/Phobos) for the files to live outside the WSL virtual disk.
+# Browsing stays fast either way because thumbnails come from data_dir.
 library_dir: ~/Phobos
 
-# Database + thumbnail/preview cache. Must be a Linux path (not /mnt/<drive>).
-data_dir: ~/.local/share/phobos
+# Database + thumbnail/preview cache. Under WSL, it must be a Linux path (not /mnt/<drive>).
+# On Windows, the default is ~/AppData/Local/phobos.
+# data_dir: ~/.local/share/phobos
 
 host: 127.0.0.1
 port: 8005
 
-# Video support. Resolved from PATH when empty (sudo apt install ffmpeg).
+# Video support. Resolved from PATH when empty (sudo apt install ffmpeg, or on Windows,
+# winget install Gyan.FFmpeg).
 # ffmpeg: /usr/bin/ffmpeg
 # ffprobe: /usr/bin/ffprobe
 
 # IANA timezone used to convert UTC video timestamps to local time.
-# Empty = the system timezone of the WSL distro.
+# Empty = the system timezone (under WSL, the one of the distro).
 # timezone: America/Buenos_Aires
 
 thumb_size: 360       # grid thumbnails, short side in px

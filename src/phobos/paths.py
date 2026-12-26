@@ -1,12 +1,17 @@
-"""Filesystem helpers: supported formats, WSL path handling, library naming."""
+"""Filesystem helpers: supported formats, Windows and WSL path handling, library naming."""
 
 from __future__ import annotations
 
 import contextlib
 import os
 import re
+import stat
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+
+# Running on Windows itself; under WSL this is False, and drives are at /mnt/<letter>.
+WINDOWS = os.name == "nt"
 
 IMAGE_EXTS = {
     ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff",
@@ -46,10 +51,10 @@ def mime_type(path: str | Path) -> str:
 
 
 def normalize_input_path(raw: str) -> Path:
-    r"""Turn a user-typed path into a Linux path.
+    r"""Turn a user-typed path into one this system can open.
 
-    Accepts Windows paths pasted from Explorer (``C:\Users\me\Pictures`` ->
-    ``/mnt/c/Users/me/Pictures``), quoted paths, and ``~``.
+    Accepts Windows paths pasted from Explorer, quoted paths, and ``~``. Under WSL,
+    ``C:\Users\me\Pictures`` is ``/mnt/c/Users/me/Pictures``.
     """
     text = raw.strip().strip('"').strip("'").strip()
     if not text:
@@ -57,16 +62,20 @@ def normalize_input_path(raw: str) -> Path:
     m = _WIN_PATH.match(text)
     if m:
         rest = m.group("rest").replace("\\", "/").strip("/")
+        if WINDOWS:  # "C:" alone would be the current folder of that drive
+            return Path(f"{m.group('drive').upper()}:\\" + rest.replace("/", "\\"))
         return Path(PurePosixPath("/mnt", m.group("drive").lower(), rest))
     return Path(text).expanduser()
 
 
 def to_windows_path(path: Path, distro: str | None = None) -> str | None:
-    r"""How Windows Explorer can reach ``path`` (``/mnt/d/x`` -> ``D:\x``).
+    r"""How Windows Explorer can reach a path of WSL (``/mnt/d/x`` -> ``D:\x``).
 
     Linux paths go through the ``\\wsl.localhost\<distro>`` share. Returns None
-    outside WSL.
+    outside WSL, on Windows too: there the path is already the one Explorer uses.
     """
+    if WINDOWS:
+        return None
     parts = path.parts
     if len(parts) >= 3 and parts[1] == "mnt" and len(parts[2]) == 1:
         return f"{parts[2].upper()}:\\" + "\\".join(parts[3:])
@@ -85,10 +94,25 @@ def library_rel_path(taken_at: datetime, sha256: str, ext: str) -> str:
     return f"{taken_at:%Y}/{taken_at:%m}/{stamp}_{sha256[:8]}{ext.lower()}"
 
 
+def _is_hidden(path: Path) -> bool:
+    """Whether to leave a file or folder out: hidden ones (by their name, and on Windows also
+    by their attribute, like AppData), the Recycle Bin and other system folders."""
+    if path.name.startswith(".") or path.name.lower() in _SKIP_DIRS:
+        return True
+    if not WINDOWS:
+        return False
+    try:
+        attributes = getattr(path.lstat(), "st_file_attributes", 0)
+        return bool(attributes & stat.FILE_ATTRIBUTE_HIDDEN)
+    except OSError:
+        return False
+
+
 def iter_media_files(
-    root: Path, *, recursive: bool = True, skip: Path | None = None, archives: bool = False
-):
-    """Yield supported media files under ``root`` (hidden entries are skipped).
+    root: Path, *, recursive: bool = True, skip: tuple[Path, ...] = (), archives: bool = False
+) -> Iterator[Path]:
+    """Yield supported media files under ``root``, sorted. Hidden entries and the ``skip``
+    folders are left out.
 
     With ``archives``, ``.zip`` files are yielded too (their contents are read later).
     """
@@ -100,14 +124,17 @@ def iter_media_files(
         if wanted(root):
             yield root
         return
-    pattern = "**/*" if recursive else "*"
-    for p in sorted(root.glob(pattern)):
-        rel_parts = p.relative_to(root).parts
-        if any(part.startswith(".") for part in rel_parts):
-            continue
-        if skip is not None and p.is_relative_to(skip):
-            continue
-        if wanted(p) and p.is_file():
+    if any(root != s and root.is_relative_to(s) for s in skip):
+        return
+    found: list[Path] = []
+    for folder, dirs, names in os.walk(root):  # folders that can't be read are left out
+        here = Path(folder)
+        dirs[:] = [d for d in dirs if here / d not in skip and not _is_hidden(here / d)]
+        found += [p for p in map(here.joinpath, names) if wanted(p) and not _is_hidden(p)]
+        if not recursive:
+            break
+    for p in sorted(found):
+        if p.is_file():
             yield p
 
 
@@ -136,9 +163,23 @@ def _is_dir(path: Path) -> bool:
         return False
 
 
+def _windows_drives() -> list[str]:
+    """The drives of this Windows computer, like ``C:\\`` (USB ones and memory cards too)."""
+    import ctypes  # noqa: PLC0415 - windll only exists on Windows
+
+    letters = ctypes.windll.kernel32.GetLogicalDrives()  # type: ignore[attr-defined]
+    return [f"{chr(ord('A') + n)}:\\" for n in range(26) if letters >> n & 1]
+
+
 def browse_roots(mnt: Path = Path("/mnt")) -> list[dict[str, str]]:
     """Starting points for the folder picker: Windows Pictures folders, drives, home."""
-    roots: list[dict[str, str]] = []
+    if WINDOWS:
+        roots = _pictures_folders(Path.home())
+        # A card reader without a card has a letter, but no folder.
+        roots += [{"label": d[:2], "path": d} for d in _windows_drives() if _is_dir(Path(d))]
+        roots.append({"label": "Your user folder", "path": str(Path.home())})
+        return roots
+    roots = []
     drives = sorted(
         p for p in (mnt.iterdir() if _is_dir(mnt) else []) if len(p.name) == 1 and _is_dir(p)
     )
@@ -180,7 +221,7 @@ def list_folder(path: Path) -> dict:
     with os.scandir(path) as it:
         for entry in it:
             name = entry.name
-            if name.startswith((".", "$")) or name.lower() in _SKIP_DIRS:
+            if name.startswith((".", "$")) or _is_hidden(path / name):
                 continue
             try:
                 if entry.is_dir():

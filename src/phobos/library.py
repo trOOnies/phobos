@@ -8,6 +8,7 @@ writes a new file next to it (the original is only trashed if asked to).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -147,6 +148,9 @@ def _convert_image(src: Path, dst: Path, target: str) -> None:
     if pil in EXIF_FORMATS and len(exif):
         kwargs["exif"] = exif.tobytes()
     img.save(dst, pil, **kwargs)
+
+
+PLACE_ATTEMPTS = 5  # tries, 0.1 s apart, to give a new file its name in the library
 
 
 @dataclass
@@ -309,21 +313,38 @@ class Library:
     @staticmethod
     def _place(src: Path, dest: Path, *, move: bool) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists() and dest.stat().st_size == src.stat().st_size:
-            return  # same date + hash prefix + size: already there (e.g. after a DB loss)
+        size = src.stat().st_size
+
+        def there() -> bool:  # same date + hash prefix + size: the same file
+            return dest.exists() and dest.stat().st_size == size
+
+        if there():
+            return  # e.g. after a DB loss
         tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.part")
         try:
             if move:
                 shutil.move(src, tmp)
             else:
                 shutil.copy2(src, tmp)
-            tmp.replace(dest)
+            for attempt in range(PLACE_ATTEMPTS):
+                try:
+                    tmp.replace(dest)
+                    return
+                except PermissionError:
+                    # Windows refuses while another import places the same photo, or for a
+                    # moment while an antivirus reads a new file.
+                    if there():
+                        return
+                    if attempt == PLACE_ATTEMPTS - 1:
+                        raise
+                    time.sleep(0.1)
         finally:
             tmp.unlink(missing_ok=True)
 
     def iter_import_candidates(self, root: Path, recursive: bool = True) -> Iterator[Path]:
         """Photos, videos and zip files to import from ``root`` (a folder or one file)."""
-        skip = self.settings.library_dir if root != self.settings.library_dir else None
+        # The library has its own way in (rescan), and the cache is full of thumbnails.
+        skip = (self.settings.library_dir, self.settings.data_dir)
         return iter_media_files(root, recursive=recursive, skip=skip, archives=True)
 
     def zip_scratch(self) -> Path:
@@ -363,10 +384,9 @@ class Library:
         with self.conn() as conn:
             known = repo.all_rel_paths(conn)
             rows = [dict(r) for r in conn.execute("SELECT id, rel_path FROM media")]
-        skip = self.settings.data_dir if self.settings.data_dir.is_relative_to(root) else None
         new = [
             p
-            for p in iter_media_files(root, recursive=True, skip=skip)
+            for p in iter_media_files(root, recursive=True, skip=(self.settings.data_dir,))
             if p.relative_to(root).as_posix() not in known
         ]
         missing = [r for r in rows if not (root / r["rel_path"]).exists()]
@@ -778,19 +798,26 @@ class Library:
     # ------------------------------------------------------------------ deletion
 
     def purge(self, ids: list[int] | None = None) -> int:
-        """Permanently delete trashed items (all of them when ``ids`` is None)."""
+        """Permanently delete trashed items (all of them when ``ids`` is None). Those another
+        program has open stay in the trash: Windows doesn't delete such files."""
         with self.conn() as conn:
             items = repo.trashed(conn, ids)
         root = self.settings.library_dir
         missing = []  # already gone from disk: deleting them frees nothing
+        deleted = []
         for item in items:
             path = self.original_path(item)
             try:
                 path.unlink()
             except FileNotFoundError:
                 missing.append(item["id"])
+            except PermissionError as exc:
+                log.warning("could not delete %s: %s", item["rel_path"], exc)
+                continue
+            deleted.append(item["id"])
             for variant in ("thumbs", "previews"):
-                self._cache(variant, item["sha256"]).unlink(missing_ok=True)
+                with contextlib.suppress(PermissionError):  # being read, on Windows
+                    self._cache(variant, item["sha256"]).unlink(missing_ok=True)
             # Tidy up emptied YYYY/MM folders, never going above the library root.
             parent = path.parent
             while parent != root and parent.is_relative_to(root):
@@ -799,11 +826,10 @@ class Library:
                 except OSError:
                     break
                 parent = parent.parent
-        ids = [i["id"] for i in items]
         with self.conn() as conn, db.transaction(conn):
-            repo.record_freed(conn, ids, missing)
-            repo.delete_rows(conn, ids)
-        return len(items)
+            repo.record_freed(conn, deleted, missing)
+            repo.delete_rows(conn, deleted)
+        return len(deleted)
 
     # ------------------------------------------------------------------ uploads
 

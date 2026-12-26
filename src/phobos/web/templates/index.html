@@ -489,7 +489,9 @@
               without Phobos:</p>
             <p><code class="path" data-help="library">&hellip;</code></p>
             <p>Albums, people, places, tags and favorites live in Phobos' database. To keep a backup,
-              copy the library folder and run <code class="path">phobos backup-db</code>.</p>
+              copy the library folder and run <code class="path">phobos backup-db FILE</code>
+              (on Windows, <code class="path">.venv\Scripts\phobos backup-db FILE</code> in PowerShell, in the
+              <code class="path">phobos</code> folder).</p>
           </section>
 
           <section class="card help-page" data-topic="shortcuts">
@@ -534,8 +536,8 @@
           <section class="card help-page" data-topic="closing">
             <h2 tabindex="-1">Closing Phobos</h2>
             <p>Click the <strong>door</strong> in the top right corner and confirm. Phobos stops
-              and you can close the tab. To come back, run <code class="path">phobos-web</code>
-              (or <code class="path">make serve</code>) and open
+              and you can close the tab. To come back, start Phobos the way you did before (on Windows,
+              with <strong>Start Phobos.bat</strong>) and open
               <code class="path" data-help="url">http://localhost:8005</code> again.</p>
           </section>
 

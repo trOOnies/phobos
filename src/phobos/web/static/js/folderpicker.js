@@ -1,5 +1,5 @@
 // Phobos' own folder picker. The server lists folders on this computer (Windows
-// drives under /mnt included) and imports the chosen one directly, so there is no
+// drives included) and imports the chosen one directly, so there is no
 // browser "upload all files from this folder?" prompt and nothing goes over HTTP.
 
 import { api, qs } from "./api.js";
@@ -64,7 +64,7 @@ function render(data) {
     status.className = "fp-status";
     status.textContent = bits.join(" · ");
   }
-  okBtn.disabled = data.inside_library || !data.parent; // never the whole filesystem (/)
+  okBtn.disabled = data.inside_library || data.path === "/"; // never the whole filesystem
 }
 
 upBtn.addEventListener("click", () => current?.parent && open(current.parent));

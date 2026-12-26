@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import os
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+from phobos import paths
 from phobos.config import Settings, is_windows_mount, load_settings
 from phobos.paths import (
     iter_media_files,
@@ -14,6 +17,16 @@ from phobos.paths import (
     normalize_input_path,
     to_windows_path,
 )
+
+
+@pytest.fixture
+def wsl(monkeypatch):
+    monkeypatch.setattr(paths, "WINDOWS", False)
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    monkeypatch.setattr(paths, "WINDOWS", True)
 
 
 @pytest.mark.parametrize(
@@ -27,8 +40,23 @@ from phobos.paths import (
         ("  /home/me/pics  ", "/home/me/pics"),
     ],
 )
-def test_normalize_input_path(raw, expected):
+def test_normalize_input_path(wsl, raw, expected):
     assert normalize_input_path(raw) == Path(expected)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (r"C:\Users\me\Pictures", r"C:\Users\me\Pictures"),
+        (r'"D:\Fotos\Viaje 2024\"', r"D:\Fotos\Viaje 2024"),
+        ("e:/camera/DCIM", r"E:\camera\DCIM"),
+        ("C:", "C:\\"),  # not the current folder of the drive
+        ("C:\\", "C:\\"),
+        (r"\\nas\photos\2024", r"\\nas\photos\2024"),
+    ],
+)
+def test_normalize_input_path_on_windows(windows, raw, expected):
+    assert str(normalize_input_path(raw)) == expected
 
 
 def test_normalize_input_path_expands_home():
@@ -40,13 +68,17 @@ def test_normalize_input_path_rejects_empty():
         normalize_input_path("  ")
 
 
-def test_to_windows_path():
+def test_to_windows_path(wsl):
     assert to_windows_path(Path("/mnt/d/Photos/2024")) == r"D:\Photos\2024"
     assert (
         to_windows_path(Path("/home/me/Phobos"), "Ubuntu")
         == r"\\wsl.localhost\Ubuntu\home\me\Phobos"
     )
     assert to_windows_path(Path("/home/me/Phobos"), None) is None
+
+
+def test_to_windows_path_on_windows(windows):
+    assert to_windows_path(Path("/mnt/d/Photos"), "Ubuntu") is None  # it already is one
 
 
 def test_media_kind_and_mime():
@@ -79,8 +111,52 @@ def test_iter_media_files_skip_dir(tmp_path):
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib" / "x.jpg").write_bytes(b"x")
     (tmp_path / "y.jpg").write_bytes(b"x")
-    found = [p.name for p in iter_media_files(tmp_path, skip=tmp_path / "lib")]
+    found = [p.name for p in iter_media_files(tmp_path, skip=(tmp_path / "lib",))]
     assert found == ["y.jpg"]
+    assert list(iter_media_files(tmp_path / "lib")) == [tmp_path / "lib" / "x.jpg"]
+    (tmp_path / "lib" / "in").mkdir()
+    (tmp_path / "lib" / "in" / "z.jpg").write_bytes(b"x")
+    assert list(iter_media_files(tmp_path / "lib" / "in", skip=(tmp_path / "lib",))) == []
+
+
+def test_iter_media_files_skips_the_recycle_bin(tmp_path):
+    for rel in ["$RECYCLE.BIN/S-1/$R1.jpg", "System Volume Information/x.jpg", "Trip/y.jpg"]:
+        (tmp_path / rel).parent.mkdir(parents=True)
+        (tmp_path / rel).write_bytes(b"x")
+    assert [p.name for p in iter_media_files(tmp_path)] == ["y.jpg"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has hidden attributes")
+def test_hidden_folders_of_windows(tmp_path):
+    for rel in ["AppData/cache/thumb.jpg", "Trip/y.jpg", "Trip/hidden.jpg"]:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(b"x")
+    for rel in ("AppData", "Trip/hidden.jpg"):
+        subprocess.run(["attrib", "+h", str(tmp_path / rel)], check=True)
+    assert [p.name for p in iter_media_files(tmp_path)] == ["y.jpg"]
+    assert [d["name"] for d in paths.list_folder(tmp_path)["dirs"]] == ["Trip"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs the drives of Windows")
+def test_windows_drives():
+    assert "C:\\" in paths._windows_drives()
+
+
+def test_import_leaves_the_library_and_the_cache_out(library, tmp_path):
+    for folder in ("library", "data/cache", "photos"):
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+        (tmp_path / folder / "x.jpg").write_bytes(b"x")
+    found = [p.parent.name for p in library.iter_import_candidates(tmp_path)]
+    assert found == ["photos"]
+
+
+def test_data_folder(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "WINDOWS", True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    assert Settings().data_dir == (tmp_path / "Local" / "phobos").resolve()
+    monkeypatch.setattr(paths, "WINDOWS", False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    assert Settings().data_dir == (tmp_path / "share" / "phobos").resolve()
 
 
 def test_load_settings_from_yaml(tmp_path, monkeypatch):
@@ -134,7 +210,7 @@ def test_load_settings_rejects_unknown_keys(tmp_path):
         load_settings(cfg)
 
 
-def test_warnings_for_windows_mounts(tmp_path):
+def test_warnings_for_windows_mounts(wsl, tmp_path):
     s = Settings(library_dir="/mnt/d/Photos", data_dir="/mnt/c/phobos", ffmpeg="x", ffprobe="y")
     text = " ".join(s.warnings())
     assert "data_dir" in text
@@ -143,6 +219,14 @@ def test_warnings_for_windows_mounts(tmp_path):
     assert is_windows_mount(Path("/mnt/c/x"))
     assert not is_windows_mount(Path("/mnt/wsl/x"))
     assert not is_windows_mount(tmp_path)
+
+
+def test_how_to_install_ffmpeg(wsl, monkeypatch, tmp_path):
+    s = Settings(library_dir=tmp_path, data_dir=tmp_path)
+    s.ffmpeg = None
+    assert "sudo apt install ffmpeg" in s.warnings()[0]
+    monkeypatch.setattr(paths, "WINDOWS", True)
+    assert "winget install Gyan.FFmpeg" in s.warnings()[0]
 
 
 def test_list_folder(tmp_path):
@@ -161,7 +245,7 @@ def test_list_folder(tmp_path):
     assert list_folder(Path("/"))["parent"] is None
 
 
-def test_browse_roots(tmp_path, monkeypatch):
+def test_browse_roots(wsl, tmp_path, monkeypatch):
     from phobos.paths import browse_roots
 
     for rel in ["c/Users/me/Pictures", "c/Users/me/OneDrive/Imágenes", "c/Users/Public/Pictures",
@@ -181,6 +265,25 @@ def test_browse_roots(tmp_path, monkeypatch):
         {"label": "Imágenes (OneDrive)", "path": str(tmp_path / "c/Users/me/OneDrive/Imágenes")},
         {"label": "C:", "path": str(tmp_path / "c")},
         {"label": "D:", "path": str(tmp_path / "d")},
-        {"label": "Linux home", "path": "/home/me"},
+        {"label": "Linux home", "path": str(Path("/home/me"))},
     ]
-    assert browse_roots(tmp_path / "missing") == [{"label": "Linux home", "path": "/home/me"}]
+    assert browse_roots(tmp_path / "missing") == [
+        {"label": "Linux home", "path": str(Path("/home/me"))}
+    ]
+
+
+def test_browse_roots_on_windows(windows, tmp_path, monkeypatch):
+    from phobos.paths import browse_roots
+
+    home, card = tmp_path / "me", tmp_path / "E"
+    for folder in (home / "Pictures", home / "OneDrive" / "Imágenes", card):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    drives = [str(card), str(tmp_path / "empty card reader")]
+    monkeypatch.setattr(paths, "_windows_drives", lambda: drives)
+    assert browse_roots() == [
+        {"label": "Pictures", "path": str(home / "Pictures")},
+        {"label": "Imágenes (OneDrive)", "path": str(home / "OneDrive" / "Imágenes")},
+        {"label": str(card)[:2], "path": str(card)},
+        {"label": "Your user folder", "path": str(home)},
+    ]

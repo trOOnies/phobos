@@ -91,7 +91,7 @@ export async function convertItems(items) {
       h("span.convert-to", {}, h("span", { text: "to" }), select),
       k.hint ? h("small", { text: k.hint }) : null);
   }));
-  if (left.length) rows.append(h("p.muted", { text: `${plural(left.length, "video")} can't be converted here: that needs ffmpeg (sudo apt install ffmpeg).` }));
+  if (left.length) rows.append(h("p.muted", { text: `${plural(left.length, "video")} can't be converted here: that needs ffmpeg. The Import page says how to install it.` }));
 
   const result = new Promise((resolve) => d.addEventListener("close", () => {
     const v = d.returnValue;

@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from conftest import make_image, make_mp4
-from phobos import repo
+from phobos import repo, thumbs
 from phobos.config import Settings
 from phobos.jobs import JobManager
 from phobos.library import Library, sha256_file
@@ -179,6 +179,31 @@ def test_concurrent_identical_files_import_once(library: Library, src_dir: Path)
     assert len(list(library.settings.library_dir.rglob("*.jpg"))) == 1
 
 
+@pytest.mark.parametrize("other", ["import", "antivirus", "locked"])
+def test_placing_a_file_windows_refuses_to(library: Library, src_dir: Path, monkeypatch, other):
+    """Another import is placing the same photo, or an antivirus is reading it."""
+    src = make_image(src_dir / "a.jpg")
+    replace, tries = Path.replace, []
+
+    def refuse(self: Path, target: Path) -> Path:
+        if self.suffix != ".part":
+            return replace(self, target)
+        tries.append(target)
+        if other == "antivirus" and len(tries) == 3:
+            return replace(self, target)
+        if other == "import":
+            shutil.copy(src, target)
+        raise PermissionError(5, "access denied")
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    monkeypatch.setattr("phobos.library.time.sleep", lambda s: None)
+    result = library.import_file(src)
+    assert result.status == ("error" if other == "locked" else "imported")
+    assert len(tries) == {"import": 1, "antivirus": 3, "locked": 5}[other]
+    files = [p.name for p in library.settings.library_dir.rglob("*") if p.is_file()]
+    assert len(files) == (0 if other == "locked" else 1)  # and no .part left
+
+
 def test_cancel_job(library: Library, src_dir: Path):
     for i in range(30):
         make_image(src_dir / f"{i}.png", color=(i, i, i), taken=None, model=None)
@@ -260,3 +285,40 @@ def test_real_video_thumbnail(settings: Settings, src_dir: Path):
     thumb = lib.ensure_thumb(item)
     assert thumb is not None
     assert thumb.exists()
+
+
+def test_purge_leaves_files_open_in_another_program(library: Library, src_dir: Path, monkeypatch):
+    """Windows refuses to delete them: they stay in the trash, and the rest goes."""
+    ids = []
+    for name, color in (("busy.jpg", "red"), ("free.jpg", "blue")):
+        ids.append(library.import_file(make_image(src_dir / name, color=color)).media_id)
+    with library.conn() as conn:
+        conn.execute("UPDATE media SET deleted_at = '2026-01-01T00:00:00'")
+        busy = library.original_path(repo.get_media(conn, ids[0]))
+    unlink = Path.unlink
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        if self == busy:
+            raise PermissionError(13, "used by another process")
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    assert library.purge() == 1
+    with library.conn() as conn:
+        assert [i["id"] for i in repo.trashed(conn, None)] == [ids[0]]
+    assert busy.is_file()
+
+
+def test_a_thumbnail_being_read_is_kept(tmp_path: Path, monkeypatch):
+    """Windows doesn't replace an open file; the one there is the same picture."""
+    dst = tmp_path / "ab" / "abc.webp"
+
+    def refuse(self: Path, target: Path) -> None:
+        raise PermissionError(13, "used by another process")
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(PermissionError):
+        thumbs._save_webp(Image.new("RGB", (4, 4)), dst, 80)  # none there: a real problem
+    dst.write_bytes(b"the same picture")
+    thumbs._save_webp(Image.new("RGB", (4, 4)), dst, 80)
+    assert [p.name for p in dst.parent.iterdir()] == ["abc.webp"]

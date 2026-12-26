@@ -12,8 +12,9 @@ Two directories matter:
 * ``library_dir`` holds the original files, organised as ``YYYY/MM/<file>``.
   It is plain files and folders, usable without Phobos.
 * ``data_dir`` holds the SQLite database and the thumbnail/preview cache.
-  It must be on a Linux filesystem (not ``/mnt/<drive>`` under WSL) because
+  Under WSL it must be on the Linux filesystem (not ``/mnt/<drive>``) because
   SQLite locking is unreliable on DrvFs and it is read constantly while browsing.
+  On Windows it is ``%LOCALAPPDATA%\\phobos``.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
+
+from phobos import paths
 
 DEFAULT_CONFIG_PATH = Path("~/.config/phobos/config.yaml")
 
@@ -50,14 +53,16 @@ def is_local_url(url: str) -> bool:
         return False
 
 
-def _xdg_data_home() -> Path:
+def _data_home() -> Path:
+    if paths.WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA") or "~/AppData/Local").expanduser()
     return Path(os.environ.get("XDG_DATA_HOME") or "~/.local/share").expanduser()
 
 
 @dataclass
 class Settings:
     library_dir: Path = field(default_factory=lambda: Path("~/Phobos").expanduser())
-    data_dir: Path = field(default_factory=lambda: _xdg_data_home() / "phobos")
+    data_dir: Path = field(default_factory=lambda: _data_home() / "phobos")
     host: str = "127.0.0.1"
     port: int = 8005
     # Executables for video support; resolved from PATH when left empty.
@@ -148,7 +153,12 @@ class Settings:
         if not self.ffmpeg or not self.ffprobe:
             out.append(
                 "ffmpeg/ffprobe not found: videos will import, but without thumbnails "
-                "and with limited metadata. Install with: sudo apt install ffmpeg"
+                "and with limited metadata. Install with: "
+                + (
+                    "winget install Gyan.FFmpeg (in PowerShell), then start Phobos again"
+                    if paths.WINDOWS
+                    else "sudo apt install ffmpeg"
+                )
             )
         for kind, url in self.detectors.items():
             if not is_local_url(url):
@@ -160,6 +170,9 @@ class Settings:
 
 
 def is_windows_mount(path: Path) -> bool:
+    """Whether a path is on a Windows drive seen from WSL."""
+    if paths.WINDOWS:
+        return False
     parts = Path(path).parts
     return len(parts) >= 3 and parts[1] == "mnt" and len(parts[2]) == 1
 

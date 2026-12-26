@@ -48,7 +48,7 @@ export async function exitApp(teardown) {
     await api.post("/api/shutdown");
   } catch (err) {
     // 404: the page is newer than the running server (started before an update, without --reload).
-    if (err.status === 404) toastError("This Phobos server is running an older version that can't exit from here. Stop it with Ctrl+C in its terminal and start it again.");
+    if (err.status === 404) toastError("This Phobos server is running an older version that can't exit from here. Stop it with Ctrl+C in its window and start it again.");
     else toastError(err);
     return;
   }
@@ -70,7 +70,7 @@ function showFarewell(info) {
       ? h("p", {}, "Your photos and videos are resting safely in ",
         h("code.path", { text: info.library_dir_windows || info.library_dir }), ".")
       : h("p", { text: "Your photos and videos are resting safely on disk." }),
-    h("p.hint", { text: "You can close this tab now. To come back, run phobos-web (or make serve) and reopen this page." }));
+    h("p.hint", { text: "You can close this tab now. To come back, start Phobos the way you did before (on Windows, with Start Phobos.bat)." }));
   document.title = "Phobos · See you soon";
   document.body.replaceChildren(page);
   document.body.classList.add("closed");

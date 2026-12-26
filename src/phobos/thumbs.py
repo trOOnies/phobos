@@ -8,8 +8,8 @@ shared by duplicate imports. Everything here is safe to delete and regenerate.
 from __future__ import annotations
 
 import io
-import os
 import subprocess
+import uuid
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -35,9 +35,18 @@ def _prepare(img: Image.Image) -> Image.Image:
 
 def _save_webp(img: Image.Image, dst: Path, quality: int) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_suffix(f".{os.getpid()}.tmp")
-    img.save(tmp, "WEBP", quality=quality, method=4)
-    tmp.replace(dst)
+    tmp = dst.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        img.save(tmp, "WEBP", quality=quality, method=4)
+        try:
+            tmp.replace(dst)
+        except PermissionError:
+            # Windows doesn't replace a file being read. It is this same picture, made
+            # meanwhile for another request (the name has the hash of the photo).
+            if not dst.exists():
+                raise
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _thumb_from_image(img: Image.Image, dst: Path, short_side: int) -> None:
