@@ -147,6 +147,21 @@ def test_who_has_the_port(running):
     assert web.port_owner("127.0.0.1", running(None)) == "other"
 
 
+def test_a_program_that_is_not_a_web_server_has_the_port():
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+
+        def greet() -> None:
+            for _ in range(2):  # the first connection only checks that somebody answers
+                connection, _address = listener.accept()
+                with connection:
+                    connection.sendall(b"220 mail.example ready\r\n")
+
+        greeter = threading.Thread(target=greet, daemon=True)
+        greeter.start()
+        assert web.port_owner("127.0.0.1", listener.getsockname()[1]) == "other"
+        greeter.join(timeout=5)
+
+
 def test_the_api_title_is_the_one_looked_for(client):
     assert client.get("/openapi.json").json()["info"]["title"] == "Phobos"
 
