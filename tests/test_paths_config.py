@@ -272,6 +272,26 @@ def test_browse_roots(wsl, tmp_path, monkeypatch):
     ]
 
 
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs folders it can't read")
+def test_browse_roots_leaves_out_folders_it_cannot_open(wsl, tmp_path, monkeypatch):
+    """Another user's Pictures can be seen but not opened: the picker would start on an error."""
+    from phobos.paths import browse_roots
+
+    for rel in ["c/Users/Guest/Pictures", "c/Users/me/Pictures", "e"]:
+        (tmp_path / rel).mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: Path("/home/me"))
+    closed = [tmp_path / rel for rel in ("c/Users/Guest/Pictures", "c/Users/Guest", "e")]
+    for folder in closed:
+        folder.chmod(0o111)
+    try:
+        roots = browse_roots(tmp_path)
+    finally:
+        for folder in reversed(closed):
+            folder.chmod(0o755)
+    assert [r["label"] for r in roots] == ["Pictures", "C:", "Linux home"]
+    assert roots[0]["path"] == str(tmp_path / "c/Users/me/Pictures")
+
+
 def test_browse_roots_on_windows(windows, tmp_path, monkeypatch):
     from phobos.paths import browse_roots
 

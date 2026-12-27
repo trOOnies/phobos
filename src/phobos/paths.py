@@ -163,6 +163,16 @@ def _is_dir(path: Path) -> bool:
         return False
 
 
+def _can_open(path: Path) -> bool:
+    """Whether ``path`` is a folder whose contents can be listed. Another user's (e.g. the Guest
+    account's) can be there and yet be closed to this one."""
+    try:
+        with os.scandir(path):
+            return True
+    except OSError:
+        return False
+
+
 def _windows_drives() -> list[str]:
     """The drives of this Windows computer, like ``C:\\`` (USB ones and memory cards too)."""
     import ctypes  # noqa: PLC0415 - windll only exists on Windows
@@ -176,7 +186,7 @@ def browse_roots(mnt: Path = Path("/mnt")) -> list[dict[str, str]]:
     if WINDOWS:
         roots = _pictures_folders(Path.home())
         # A card reader without a card has a letter, but no folder.
-        roots += [{"label": d[:2], "path": d} for d in _windows_drives() if _is_dir(Path(d))]
+        roots += [{"label": d[:2], "path": d} for d in _windows_drives() if _can_open(Path(d))]
         roots.append({"label": "Your user folder", "path": str(Path.home())})
         return roots
     roots = []
@@ -194,7 +204,7 @@ def browse_roots(mnt: Path = Path("/mnt")) -> list[dict[str, str]]:
                 roots += _pictures_folders(user)
         except OSError:
             continue
-    roots += [{"label": f"{d.name.upper()}:", "path": str(d)} for d in drives]
+    roots += [{"label": f"{d.name.upper()}:", "path": str(d)} for d in drives if _can_open(d)]
     roots.append({"label": "Linux home", "path": str(Path.home())})
     return roots
 
@@ -208,7 +218,7 @@ def _pictures_folders(user: Path) -> list[dict[str, str]]:
     for base, suffix in bases:
         for name in _PICTURES_NAMES:
             pics = base / name
-            if _is_dir(pics):
+            if _can_open(pics):
                 found.append({"label": f"{name}{suffix}", "path": str(pics)})
                 break
     return found
