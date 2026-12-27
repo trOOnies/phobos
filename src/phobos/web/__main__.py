@@ -20,6 +20,7 @@ import uvicorn
 
 from phobos.config import Settings, load_settings
 from phobos.web.app import RELOAD_ENV, create_app
+from phobos.web.security import HOST_ENV
 
 APP_DIR = Path(__file__).resolve().parents[3]
 WAIT_FOR_SERVER_S = 60  # how long --open waits for the server before giving up
@@ -139,6 +140,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.config:
         # The factory re-reads settings in the reloaded worker process.
         os.environ["PHOBOS_CONFIG"] = args.config
+    os.environ[HOST_ENV] = settings.host  # a name the app answers to
     # Tells the worker that Exit must stop the reloader process too (see app.stop_server).
     os.environ[RELOAD_ENV] = "1"
     uvicorn.run(

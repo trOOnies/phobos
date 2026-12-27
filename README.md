@@ -199,7 +199,8 @@ live in the database, so do back it up.
 Every setting is optional. See [`config.example.yaml`](config.example.yaml) for the full
 list (library location, port, thumbnail size, time zone...). Copy it to
 `~/.config/phobos/config.yaml` or pass `--config`. `PHOBOS_LIBRARY_DIR` and
-`PHOBOS_DATA_DIR` override the two paths.
+`PHOBOS_DATA_DIR` override the two paths, and `PHOBOS_ALLOWED_HOSTS` adds names or addresses,
+separated by commas, that Phobos answers to besides this computer's own.
 
 Phobos also has a command line:
 

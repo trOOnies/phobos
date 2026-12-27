@@ -5,7 +5,7 @@ Settings are resolved in this order (later wins):
 1. Built-in defaults.
 2. A YAML config file: ``--config``, else ``$PHOBOS_CONFIG``, else
    ``~/.config/phobos/config.yaml`` (only if it exists).
-3. Environment variables ``PHOBOS_LIBRARY_DIR`` / ``PHOBOS_DATA_DIR``.
+3. Environment variables ``PHOBOS_LIBRARY_DIR`` / ``PHOBOS_DATA_DIR`` / ``PHOBOS_HOST``.
 
 Two directories matter:
 
@@ -77,7 +77,8 @@ class Settings:
     # Photos Clean up checks at once (black borders, screens, posts...), each on a CPU
     # core; 0 means automatic: one per core, up to MAX_AUTO_ANALYSIS_WORKERS.
     analysis_workers: int = 0
-    # Extra Host header values to accept (e.g. a LAN IP if you bind to 0.0.0.0).
+    # Extra Host header values to accept (e.g. a LAN IP if you bind to 0.0.0.0), besides those
+    # of $PHOBOS_ALLOWED_HOSTS (see phobos.web.security).
     allowed_hosts: list[str] = field(default_factory=list)
     # Detection servers by what they find, e.g. {"faces": "http://127.0.0.1:8010/detect"}
     # (see phobos.detect). Photos are sent to them, so keep them on this computer.
@@ -193,7 +194,11 @@ def load_settings(config_path: str | Path | None = None, **overrides: Any) -> Se
         if unknown:
             raise ValueError(f"{path}: unknown settings {sorted(unknown)}")
         values.update(data)
-    for env, key in (("PHOBOS_LIBRARY_DIR", "library_dir"), ("PHOBOS_DATA_DIR", "data_dir")):
+    for env, key in (
+        ("PHOBOS_LIBRARY_DIR", "library_dir"),
+        ("PHOBOS_DATA_DIR", "data_dir"),
+        ("PHOBOS_HOST", "host"),  # set by --reload too, for its worker
+    ):
         if os.environ.get(env):
             values[key] = os.environ[env]
     values.update({k: v for k, v in overrides.items() if v is not None})

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from phobos.config import Settings
+from phobos.config import Settings, load_settings
 from phobos.web import __main__ as web
 from phobos.web import app as web_app
 
@@ -105,8 +105,10 @@ def test_reload_runs_under_the_reloader(new_folder, monkeypatch):
     runs = []
     monkeypatch.setattr(web.uvicorn, "run", lambda app, **k: runs.append((app, k["reload"])))
     monkeypatch.setattr(web, "serve", lambda settings: pytest.fail("without the reloader"))
-    web.main(["--reload"])
+    monkeypatch.setenv("PHOBOS_HOST", "")  # so that what main sets is undone
+    web.main(["--reload", "--host", "192.168.1.20"])
     assert runs == [("phobos.web.app:create_app", True)]
+    assert load_settings().host == "192.168.1.20"  # read again by the reloader's worker
 
 
 @pytest.fixture

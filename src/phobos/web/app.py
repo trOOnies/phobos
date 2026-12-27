@@ -14,19 +14,18 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from phobos import __version__, repo
 from phobos.config import Settings, load_settings
 from phobos.jobs import JobManager
 from phobos.library import Library
 from phobos.web.api import router
+from phobos.web.security import SAFE_METHODS, allowed_hosts, keep_other_sites_out
 
 log = logging.getLogger(__name__)
 
 HERE = Path(__file__).parent
 CSRF_HEADER = "x-phobos"
-SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 class DevStaticFiles(StaticFiles):
@@ -89,14 +88,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # The server only listens on localhost, but any web page open in the browser
     # can still send requests to it. Two cheap defences:
-    #  * Host allowlist - blocks DNS-rebinding attacks.
+    #  * keep_other_sites_out, below - refuses unknown hosts and other sites' requests.
     #  * A custom header on state-changing API calls - browsers won't send custom
     #    headers cross-origin without a CORS preflight, which we never approve.
-    hosts = ["localhost", "127.0.0.1", "[::1]", "testserver", *settings.allowed_hosts]
-    if settings.host not in ("127.0.0.1", "0.0.0.0", "localhost", "::"):
-        hosts.append(settings.host)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
-
     @app.middleware("http")
     async def require_csrf_header(request: Request, call_next):
         if (
@@ -106,6 +100,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ):
             return JSONResponse({"detail": "missing X-Phobos header"}, status_code=403)
         return await call_next(request)
+
+    keep_other_sites_out(app, allowed_hosts(settings.host, settings.allowed_hosts))
 
     app.include_router(router)
     app.mount("/static", DevStaticFiles(directory=HERE / "static"), name="static")

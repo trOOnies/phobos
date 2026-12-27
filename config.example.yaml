@@ -30,7 +30,8 @@ preview_size: 2048    # viewer previews, long side in px
 import_workers: 4     # parallel files during folder imports
 analysis_workers: 0   # photos Clean up checks at once, one per CPU core (0 = automatic, up to 8)
 
-# Extra Host headers to accept, e.g. a LAN IP if you bind to 0.0.0.0.
+# More names or addresses to answer to, besides this computer's and `host`, e.g. a LAN IP if
+# you bind to 0.0.0.0. PHOBOS_ALLOWED_HOSTS (separated by commas) adds to them.
 allowed_hosts: []
 
 # Detection servers, by what they find. With a face detector, "Find faces" tags the faces
