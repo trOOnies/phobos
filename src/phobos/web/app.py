@@ -17,6 +17,7 @@ from fastapi.templating import Jinja2Templates
 
 from phobos import __version__, repo
 from phobos.config import Settings, load_settings
+from phobos.daily_backup import back_up_on_closing
 from phobos.jobs import JobManager
 from phobos.library import Library
 from phobos.web.api import router
@@ -82,6 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         app.state.jobs.shutdown()
         library.close()
+        back_up_on_closing(settings.db_path)
 
     app = FastAPI(title="Phobos", version=__version__, lifespan=lifespan)
     app.state.stop_server = stop_server  # swapped out by __main__ and in tests
