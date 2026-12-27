@@ -171,9 +171,10 @@ phobos backup-db ~/backups/phobos-$(date +%F).db   # safe while Phobos is runnin
 rsync -a ~/Phobos/ /mnt/d/Backups/Phobos/          # your photos and videos
 ```
 
-When it closes, Phobos also copies its database to `backups/phobos-YYYY-MM-DD.db`, in the
-folder the database is in, and keeps the last 14 days you used it. Leave with the door button
-or Ctrl+C: closing the window instead may skip that day's copy. They have no photos and are on
+Each day you use it, Phobos also copies its database to `backups/phobos-YYYY-MM-DD.db`, in the
+folder the database is in, when it first starts and again when it closes, and keeps the last 14
+days. Leave with the door button or Ctrl+C: closing the window instead may leave that day's copy
+without what you did since the start. They have no photos and are on
 the same disk, so they don't replace the backups above. To go back to one, close Phobos, delete
 `phobos.db-wal` and `phobos.db-shm` if they are there, and put the copy in place of `phobos.db`.
 

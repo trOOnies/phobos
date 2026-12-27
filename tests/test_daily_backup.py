@@ -1,4 +1,4 @@
-"""The copies of the database kept for the last days, written when the app closes."""
+"""The copies of the database kept for the last days, written when the app starts and closes."""
 
 import datetime as dt
 import sqlite3
@@ -27,6 +27,11 @@ def things(database: Path) -> list[str]:
 
 def files(folder: Path) -> list[str]:
     return sorted(path.name for path in folder.iterdir())
+
+
+def tables(database: Path) -> set[str]:
+    with closing(sqlite3.connect(database)) as conn:
+        return {name for (name,) in conn.execute("SELECT name FROM sqlite_master")}
 
 
 @pytest.fixture
@@ -101,9 +106,21 @@ def test_without_a_database_there_is_nothing_to_copy(tmp_path: Path):
     assert files(tmp_path) == []
 
 
-def test_a_failure_does_not_stop_the_app_from_closing(database: Path, caplog):
-    (database.parent / "backups").write_text("a file where the folder should be")
+def test_starting_only_writes_the_first_copy_of_the_day(database: Path):
+    daily_backup.back_up_on_starting(database)
+    (copy,) = (database.parent / "backups").iterdir()
+    add(database, "second")
+    daily_backup.back_up_on_starting(database)
+    assert things(copy) == ["first"]
     daily_backup.back_up_on_closing(database)
+    assert things(copy) == ["first", "second"]
+    assert files(copy.parent) == [copy.name]
+
+
+@pytest.mark.parametrize("when", ["starting", "closing"])
+def test_a_failure_does_not_stop_the_app(database: Path, caplog, when: str):
+    (database.parent / "backups").write_text("a file where the folder should be")
+    getattr(daily_backup, f"back_up_on_{when}")(database)
     assert "Couldn't write today's copy" in caplog.text
 
 
@@ -122,3 +139,18 @@ def test_closing_the_app_keeps_a_copy(no_ffmpeg: Settings):
     with closing(sqlite3.connect(copy)) as conn:
         names = {name for (name,) in conn.execute("SELECT name FROM albums")}
     assert names == {"Beach", "Snow"}
+
+
+def test_starting_the_app_copies_the_data_as_found(no_ffmpeg: Settings):
+    from fastapi.testclient import TestClient
+
+    from phobos.web.app import create_app
+
+    database = no_ffmpeg.db_path
+    database.parent.mkdir(exist_ok=True)
+    add(database, "as found")  # a database the app has yet to upgrade
+    with TestClient(create_app(no_ffmpeg), base_url=LOCAL) as client:
+        assert client.get("/").status_code == 200
+        (copy,) = (database.parent / "backups").iterdir()
+        assert things(copy) == ["as found"]
+        assert tables(copy) == {"things"} < tables(database)

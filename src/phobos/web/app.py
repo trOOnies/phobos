@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 
 from phobos import __version__, repo
 from phobos.config import Settings, load_settings
-from phobos.daily_backup import back_up_on_closing
+from phobos.daily_backup import back_up_on_closing, back_up_on_starting
 from phobos.jobs import JobManager
 from phobos.library import Library
 from phobos.web.api import router
@@ -68,6 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        back_up_on_starting(settings.db_path)  # before Library upgrades it, if needed
         library = Library(settings)
         app.state.library = library
         if leftovers := library.clear_zip_scratch():
