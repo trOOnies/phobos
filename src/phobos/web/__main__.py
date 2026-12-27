@@ -20,7 +20,7 @@ import uvicorn
 
 from phobos.config import Settings, load_settings
 from phobos.web.app import RELOAD_ENV, create_app
-from phobos.web.security import HOST_ENV
+from phobos.web.security import ALLOWED_HOSTS_ENV, HOST_ENV, WILDCARD_BINDS
 
 APP_DIR = Path(__file__).resolve().parents[3]
 WAIT_FOR_SERVER_S = 60  # how long --open waits for the server before giving up
@@ -119,7 +119,7 @@ def main(argv: list[str] | None = None) -> None:
     if owner == "other":
         raise SystemExit(
             f"Phobos did not start: another program is using port {settings.port}.\n"
-            f"Start Phobos on another one, e.g. with --port {settings.port + 1}."
+            f"Start Phobos on another one, e.g. with --port {settings.port + 100}."
         )
 
     if settings.library_dir == APP_DIR:
@@ -129,6 +129,13 @@ def main(argv: list[str] | None = None) -> None:
             "app in a folder with another name, like phobos-app, or set library_dir in the config."
         )
 
+    allowed = settings.allowed_hosts or os.environ.get(ALLOWED_HOSTS_ENV)
+    if settings.host in WILDCARD_BINDS and not allowed:
+        print(
+            "Note: other devices can reach this address, but Phobos only answers to this\n"
+            "computer's own names. To open it from them, list the names or addresses you'll use\n"
+            f"in {ALLOWED_HOSTS_ENV}, separated by commas, or in allowed_hosts in the config."
+        )
     if args.open:
         open_when_up(url, lambda: answers(settings.host, settings.port))
     print(f"Phobos runs at {url} while this window is open (library: {settings.library_dir}).")

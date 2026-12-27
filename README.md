@@ -92,7 +92,7 @@ Phobos and closes the window.
   it and pick *Send to* > *Desktop (create shortcut)*.
 - **To update**, close Phobos and double-click **`Update Phobos.bat`**.
 - **If another program uses its port**, `Start Phobos.bat` says so: start it from PowerShell, in
-  the `phobos-app` folder, with `& '.\Start Phobos.bat' --port 8006`.
+  the `phobos-app` folder, with `& '.\Start Phobos.bat' --port 8105`.
 
 ### Linux (and WSL)
 

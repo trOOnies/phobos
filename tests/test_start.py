@@ -183,8 +183,20 @@ def test_already_running(new_folder, monkeypatch, capsys, flags):
 def test_another_program_on_the_port(new_folder, monkeypatch):
     monkeypatch.setattr(web, "port_owner", lambda host, port: "other")
     monkeypatch.setattr(web, "serve", lambda settings: pytest.fail("started"))
-    with pytest.raises(SystemExit, match="--port 8006"):
+    with pytest.raises(SystemExit, match="--port 8105"):
         web.main([])
+
+
+@pytest.mark.usefixtures("new_folder")
+@pytest.mark.parametrize(
+    ("host", "allowed", "noted"),
+    [("0.0.0.0", "", True), ("0.0.0.0", "phobos.lan", False), ("192.168.1.20", "", False)],
+)
+def test_says_how_to_open_it_from_other_devices(monkeypatch, capsys, host, allowed, noted):
+    monkeypatch.setenv("PHOBOS_ALLOWED_HOSTS", allowed)
+    monkeypatch.setattr(web, "serve", lambda settings: None)
+    web.main(["--host", host])
+    assert ("PHOBOS_ALLOWED_HOSTS" in capsys.readouterr().out) == noted
 
 
 def test_open_waits_for_the_server(new_folder, monkeypatch):
