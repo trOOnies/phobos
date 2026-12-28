@@ -2,7 +2,7 @@
 rem Start Phobos: double-click this file. The first time, it also installs Phobos
 rem (a minute or so). It then opens Phobos in the browser. Leave this window open while
 rem you use Phobos: the door, at the top right, stops it and closes the window.
-rem Anything after the name is passed on, e.g. "Start Phobos.bat" --port 8006
+rem Anything after the name is passed on, e.g. "Start Phobos.bat" --port 8105
 setlocal
 title Phobos
 cd /d "%~dp0" 2>nul

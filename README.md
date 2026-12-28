@@ -92,7 +92,7 @@ Phobos and closes the window.
   it and pick *Send to* > *Desktop (create shortcut)*.
 - **To update**, close Phobos and double-click **`Update Phobos.bat`**.
 - **If another program uses its port**, `Start Phobos.bat` says so: start it from PowerShell, in
-  the `phobos-app` folder, with `& '.\Start Phobos.bat' --port 8006`.
+  the `phobos-app` folder, with `& '.\Start Phobos.bat' --port 8105`.
 
 ### Linux (and WSL)
 
@@ -155,8 +155,8 @@ Import and Help pages show you the exact path.
 ### Please keep a backup
 
 Copy your library and database somewhere safe from time to time. On Windows, copy the `Phobos`
-folder of your user folder with Explorer, and the database from PowerShell, in the `phobos-app`
-folder:
+folder of your user folder with Explorer, and download the database from *Where are my files?* in
+the Help, or copy it from PowerShell, in the `phobos-app` folder:
 
 ```powershell
 .venv\Scripts\phobos backup-db D:\Backups\phobos.db      # safe while Phobos is running

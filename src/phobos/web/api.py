@@ -8,9 +8,10 @@ import logging
 import os
 import shutil
 import sqlite3
+import tempfile
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -29,7 +30,7 @@ from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
-from phobos import __version__, analysis, archives, detect, formats, repo
+from phobos import __version__, analysis, archives, db, detect, formats, repo
 from phobos.jobs import JobManager
 from phobos.library import EditError, Library
 from phobos.paths import (
@@ -180,6 +181,28 @@ def info(library: LibraryDep, conn: ConnDep) -> dict[str, Any]:
             "video": [t.name for t in formats.video_targets(s.ffmpeg)],
         },
     }
+
+
+@router.get("/backup", response_class=FileResponse)
+def download_backup(library: LibraryDep, background: BackgroundTasks) -> FileResponse:
+    """The database in one file, a consistent copy taken right now: albums, people, places, tags
+    and favorites, but not the photos and videos. To go back to it, close Phobos and put it in
+    place of phobos.db."""
+    handle, name = tempfile.mkstemp(prefix="phobos-backup-", suffix=".db")
+    os.close(handle)
+    path = Path(name)
+    try:
+        db.backup(library.settings.db_path, path)
+    except BaseException:
+        path.unlink()
+        raise
+    background.add_task(path.unlink)  # once it has been sent
+    return FileResponse(
+        path,
+        media_type="application/vnd.sqlite3",
+        filename=f"phobos-{date.today().isoformat()}.db",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/shutdown", status_code=202)

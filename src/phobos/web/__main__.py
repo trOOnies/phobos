@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> None:
     if owner == "other":
         raise SystemExit(
             f"Phobos did not start: another program is using port {settings.port}.\n"
-            f"Start Phobos on another one, e.g. with --port {settings.port + 1}."
+            f"Start Phobos on another one, e.g. with --port {settings.port + 100}."
         )
 
     if settings.library_dir == APP_DIR:

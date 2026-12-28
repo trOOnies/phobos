@@ -26,6 +26,17 @@ def test_closing_copies_the_database(no_ffmpeg):
         assert conn.execute("SELECT name FROM albums").fetchall() == [("Seaside",)]
 
 
+def test_the_help_downloads_the_database(client, tmp_path):
+    client.post("/api/albums", json={"name": "Seaside"})
+    response = client.get("/api/backup")
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert f'filename="phobos-{date.today()}.db"' in response.headers["content-disposition"]
+    (tmp_path / "copy.db").write_bytes(response.content)
+    with closing(sqlite3.connect(tmp_path / "copy.db")) as conn:
+        assert conn.execute("SELECT name FROM albums").fetchall() == [("Seaside",)]
+    assert 'href="/api/backup"' in client.get("/").text
+
+
 def test_only_the_latest_days_are_kept(tmp_path):
     database, folder = tmp_path / "phobos.db", tmp_path / "backups"
     db.init_db(database)

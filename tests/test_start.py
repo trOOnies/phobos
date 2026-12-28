@@ -203,7 +203,7 @@ def test_already_running(new_folder, monkeypatch, capsys, flags):
 def test_another_program_on_the_port(new_folder, monkeypatch):
     monkeypatch.setattr(web, "port_owner", lambda host, port: "other")
     monkeypatch.setattr(web, "serve", lambda settings: pytest.fail("started"))
-    with pytest.raises(SystemExit, match="--port 8006"):
+    with pytest.raises(SystemExit, match="--port 8105"):
         web.main([])
 
 
