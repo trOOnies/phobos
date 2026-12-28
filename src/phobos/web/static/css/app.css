@@ -7,6 +7,7 @@
   --surface: light-dark(#ffffff, #1c191f);
   --surface-2: light-dark(#efeaed, #27232b);
   --border: light-dark(#ddd5da, #36303b);
+  --input-border: light-dark(#8f838e, #7a7082); /* the edge of a field, 3:1 on what it is on */
   --text: light-dark(#1d171b, #ece7eb);
   --muted: light-dark(#6c6168, #a39aa1);
   --accent: light-dark(#9b1b66, #e48bbd);
@@ -104,9 +105,9 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .search {
   flex: 1; display: flex; align-items: center; gap: 8px; max-width: 520px; margin-inline-start: auto;
   padding: 0 12px; height: 38px; border-radius: 999px;
-  background: var(--surface-2); border: 1px solid transparent; color: var(--muted);
+  background: var(--surface-2); border: 1px solid var(--input-border); color: var(--muted);
 }
-.search:focus-within { border-color: var(--accent); }
+.search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; color: var(--text); }
 .zoom input { width: 96px; }
 
@@ -135,7 +136,12 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 
 /* ------------------------------------------------------------------ layout */
 
-main { outline: none; }
+/* The skip link: the first stop of the keyboard, shown only then */
+.skip-link { position: absolute; top: 8px; left: 8px; z-index: 100; padding: 6px 12px; border-radius: 8px;
+  background: var(--accent); color: var(--accent-text); translate: 0 -200%; }
+.skip-link:focus-visible { translate: 0; }
+main:focus { outline: none; } /* focused by the skip link, only to start the keyboard there */
+
 .page { padding: 16px 20px 60px; }
 .page-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .page-head h1 { font-size: 1.45rem; }
@@ -253,7 +259,7 @@ main { outline: none; }
 .field { display: grid; gap: 4px; margin-bottom: 10px; }
 .field span { font-size: .88rem; color: var(--muted); }
 input[type="text"], input[type="search"]:not(#search), input:not([type]), input[type="datetime-local"], textarea {
-  width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg);
+  width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--bg);
 }
 textarea { resize: vertical; min-height: 64px; }
 /* Progress: a pink trail with a little Phobos moon riding its edge. Without a known amount
@@ -429,7 +435,7 @@ dialog.wide { width: min(640px, calc(100vw - 32px)); }
 .viewer-info h2 { font-size: 1rem; }
 .viewer-info section { display: grid; gap: 6px; }
 .viewer-info .label { color: #9a929c; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
-.viewer-info textarea, .viewer-info input { background: #0e0c10; border-color: #36303b; color: #eee; }
+.viewer-info textarea, .viewer-info input { background: #0e0c10; border-color: #7a7082; color: #eee; }
 .viewer-info a { color: #f3a9d1; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px;
@@ -470,7 +476,7 @@ dialog.wide { width: min(640px, calc(100vw - 32px)); }
   font-size: .92rem; user-select: none; }
 .switch input {
   appearance: none; flex: none; position: relative; width: 36px; height: 20px; margin: 0;
-  border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); cursor: pointer;
+  border-radius: 999px; background: var(--surface-2); border: 1px solid var(--input-border); cursor: pointer;
 }
 .switch input::after {
   content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
@@ -650,7 +656,7 @@ body.closed { background: radial-gradient(ellipse at 50% 30%, #2a1424, #0b0910 7
 .cleanup-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 20px; align-items: flex-start; }
 .cleanup-head p { margin: 0; }
 .cleanup-option { display: flex; align-items: center; gap: 8px; font-size: .9rem; color: var(--muted); }
-.cleanup-option select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); }
+.cleanup-option select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--bg); }
 .analysis { display: grid; gap: 8px; padding: 10px 14px; border-radius: var(--radius); background: var(--surface-2); font-size: .92rem; }
 .analysis .row { justify-content: space-between; }
 .cleanup-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -732,7 +738,7 @@ dialog.compare.busy .cmp-foot { opacity: .6; pointer-events: none; }
 .editor .btn.primary { background: #e48bbd; border-color: #e48bbd; color: #2a0619; }
 .editor .btn[aria-pressed="true"] { background: #48203a; border-color: #e48bbd; color: #f3a9d1; }
 .editor-tools.aspect { align-items: center; gap: 4px; }
-.aspect-select { min-block-size: 32px; padding: 0 30px 0 10px; border-radius: 8px; border: 1px solid #3a3340;
+.aspect-select { min-block-size: 32px; padding: 0 30px 0 10px; border-radius: 8px; border: 1px solid #7a7082;
   background: #241f29; color: #eee; font-size: .88rem; color-scheme: dark; }
 .aspect-select:focus-visible { outline: 2px solid #f3a9d1; outline-offset: 1px; }
 .orient-group { display: flex; padding: 2px; gap: 2px; border-radius: 9px; background: #241f29; border: 1px solid #3a3340; }
@@ -782,7 +788,7 @@ dialog.compare.busy .cmp-foot { opacity: .6; pointer-events: none; }
 /* ------------------------------------------------------------------ places */
 
 .place-filter { display: inline-flex; align-items: center; gap: 6px; min-block-size: 36px; padding: 0 4px 0 12px;
-  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); }
+  border: 1px solid var(--input-border); border-radius: 999px; background: var(--surface); color: var(--muted); }
 .place-filter svg { width: 16px; height: 16px; }
 .place-filter select { max-width: 220px; border: 0; background: transparent; color: var(--text); padding: 6px 6px 6px 0;
   cursor: pointer; }
@@ -932,7 +938,30 @@ dialog.compare.busy .cmp-foot { opacity: .6; pointer-events: none; }
 .dialog-body label.convert-row > span:first-child { color: var(--text); font-size: .95rem; }
 .convert-to { display: flex; align-items: center; gap: 10px; }
 .dialog-body .convert-to span { font-size: .95rem; }
-.convert-to select { flex: 1; min-block-size: 36px; padding: 0 10px; border: 1px solid var(--border);
+.convert-to select { flex: 1; min-block-size: 36px; padding: 0 10px; border: 1px solid var(--input-border);
   border-radius: 8px; background: var(--surface); }
 .convert-row small { color: var(--muted); }
 .dialog-body p.convert-note { font-size: .88rem; white-space: normal; }
+
+/* ------------------------------------------------------------------ forced colors */
+
+/* Forced colors (e.g. Windows High Contrast): the system's colors replace the backgrounds, so what
+   only a background shows here (the option picked, how full a bar is) gets the system's highlight. */
+@media (forced-colors: active) {
+  .nav a[aria-current="page"], .rail button[aria-current="true"], .fp-roots button[aria-current="true"],
+  .help-index a[aria-current="page"], .segmented input:checked + span, .icon-btn[aria-pressed="true"],
+  .chip-btn[aria-pressed="true"], .editor .btn[aria-pressed="true"], .editor .orient[aria-pressed="true"] {
+    background: Highlight; color: HighlightText; forced-color-adjust: none;
+  }
+  .tile[aria-pressed="true"] { background: Highlight; }
+  .tile[aria-pressed="true"] .check { forced-color-adjust: none; }
+  .cover-choices button[aria-current="true"] { border-color: Highlight; }
+  .cleanup-row.selected { outline: 2px solid Highlight; outline-offset: -2px; }
+  .switch input::after { background: ButtonText; }
+  .switch input:checked { background: Highlight; }
+  .switch input:checked::after { background: HighlightText; }
+  .progress { outline: 1px solid CanvasText; }
+  .progress > div, .chart-bar, .hbar-fill { background: Highlight; }
+  .hbars.savings .hbar-fill.pending { background: GrayText; }
+  .skip-link:focus-visible { outline: 2px solid Highlight; }
+}

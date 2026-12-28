@@ -67,6 +67,8 @@ def test_index_and_static(client: TestClient):
     r = client.get("/")
     assert r.status_code == 200
     assert '<script type="module" src="/static/js/main.js">' in r.text
+    skip = r.text.index('<a class="skip-link" href="#view">Skip to content</a>')
+    assert skip < r.text.index("<header") and '<main id="view" tabindex="-1">' in r.text
     js = client.get("/static/js/main.js")
     assert js.status_code == 200
     assert js.headers["cache-control"] == "no-cache"

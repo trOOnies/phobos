@@ -9,7 +9,8 @@ import { FaceLayer } from "./faces.js";
 import { invalidatePeople, kindIcon, pickPerson } from "./people.js";
 import { editPlace, formatPlace, invalidatePlaces, placeHref } from "./places.js";
 import {
-  albumToast, formatBytes, formatDateTime, formatDuration, formatLongDate, h, icon, toast, toastError,
+  albumToast, formatBytes, formatDateTime, formatDuration, formatLongDate, h, icon, isEnter, toast,
+  toastError,
 } from "./ui.js";
 
 const INFO_KEY = "phobos.viewer.info";
@@ -347,7 +348,7 @@ export class Viewer {
     const tags = this.detail?.tags ?? [];
     const tagInput = h("input", { placeholder: "Add tag, press Enter", maxLength: 64, "aria-label": "Add tag" });
     tagInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && tagInput.value.trim()) {
+      if (isEnter(e) && tagInput.value.trim()) {
         e.preventDefault();
         save({ tags: [...tags, tagInput.value.trim()] });
       }

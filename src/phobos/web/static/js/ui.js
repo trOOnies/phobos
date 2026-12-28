@@ -150,7 +150,30 @@ export function albumToast(album, { added, count, onOpen }) {
 
 export const toastError =(err) => toast(err?.message || String(err), { error: true });
 
+/**
+ * Enter, unless it confirms text being composed with an input method (Japanese, Chinese...).
+ * keyCode 229 is Safari's, which ends the composition before the keydown.
+ */
+export const isEnter = (e) => e.key === "Enter" && !e.isComposing && e.keyCode !== 229;
+
 // ------------------------------------------------------------------ dialogs
+
+// closedby="any" (a click outside closes the dialog) for browsers without it (Safari). The press
+// has to start outside too, so selecting text past the edge doesn't close it.
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (event) => {
+    const dialog = event.target;
+    if (!(dialog instanceof HTMLDialogElement) || dialog.getAttribute("closedby") !== "any") return false;
+    const box = dialog.getBoundingClientRect(); // a click on the backdrop targets the dialog too
+    return event.clientX < box.left || event.clientX > box.right
+      || event.clientY < box.top || event.clientY > box.bottom;
+  };
+  let pressedOutside = false;
+  document.addEventListener("pointerdown", (event) => { pressedOutside = outside(event); });
+  document.addEventListener("click", (event) => {
+    if (pressedOutside && outside(event)) event.target.close();
+  });
+}
 
 /** Resolve with the returnValue of a <dialog>, resetting it for next time. */
 function closed(dialog) {

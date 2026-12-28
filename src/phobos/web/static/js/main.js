@@ -16,8 +16,8 @@ import { renderMetrics } from "./metrics.js";
 import { invalidatePeople, kindIcon, kindLabel, personForm, pickCover, renderPeople } from "./people.js";
 import { editPlace, invalidatePlaces, placeFilter, shortPlace } from "./places.js";
 import {
-  albumToast, button, confirmDialog, debounce, dismissSticky, formatMonth, formatShortMonth, h, icon, plural, promptDialog,
-  toast, toastError,
+  albumToast, button, confirmDialog, debounce, dismissSticky, formatMonth, formatShortMonth, h, icon, isEnter, plural,
+  promptDialog, toast, toastError,
 } from "./ui.js";
 import { Viewer } from "./viewer.js";
 
@@ -728,7 +728,7 @@ listen(document.getElementById("album-new-name"), "keydown", (e) => {
     if (first) { e.preventDefault(); first.focus(); }
     return;
   }
-  if (e.key !== "Enter" || e.isComposing) return;
+  if (!isEnter(e)) return;
   e.preventDefault();
   if (e.currentTarget.value.trim()) document.getElementById("album-picker").close("new");
 });
@@ -826,6 +826,10 @@ listen(window, "phobos:library-changed", () => {
   if (["library", "photos", "videos", "favorites"].includes(parseRoute().name) && !current.grid?.selecting) render();
 });
 listen(window, "hashchange", render);
+listen(document.querySelector(".skip-link"), "click", (e) => {
+  e.preventDefault(); // the #hash is the router's: following the link would open the library
+  view.focus();
+});
 // Going to another tab closes the results waiting to be read (moving within one doesn't).
 let lastTab = parseRoute().name;
 listen(window, "hashchange", () => {
