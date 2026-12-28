@@ -97,18 +97,17 @@ Phobos and closes the window.
 ### Linux (and WSL)
 
 **1. Install it** (only the first time). In the terminal (the Ubuntu one, on WSL), inside the
-Phobos folder:
+Phobos folder (you need [uv](https://docs.astral.sh/uv/), which installs the right Python for you):
 
 ```bash
-python3 -m venv .venv && . .venv/bin/activate
-make install
+make install                 # uv sync
 sudo apt install ffmpeg      # optional: thumbnails and details for videos
 ```
 
 **2. Start it:**
 
 ```bash
-make serve                   # or: phobos-web (--open opens the browser too)
+make serve                   # or: uv run phobos-web (--open opens the browser too)
 ```
 
 **3. Open <http://localhost:8005>** in Firefox, Chrome or Edge (on Windows, if you use WSL).
@@ -167,8 +166,8 @@ The Ubuntu side of WSL lives in a single virtual disk file that Windows backup t
 (File History, OneDrive) don't see, so there it matters even more:
 
 ```bash
-phobos backup-db ~/backups/phobos-$(date +%F).db   # safe while Phobos is running
-rsync -a ~/Phobos/ /mnt/d/Backups/Phobos/          # your photos and videos
+uv run phobos backup-db ~/backups/phobos-$(date +%F).db   # safe while Phobos is running
+rsync -a ~/Phobos/ /mnt/d/Backups/Phobos/                 # your photos and videos
 ```
 
 Prefer to keep the photos on another drive? Create `~/.config/phobos/config.yaml` (on Windows,
@@ -209,15 +208,16 @@ addresses you'll use in `PHOBOS_ALLOWED_HOSTS` (separated by commas, or `*` for 
 Phobos also has a command line:
 
 ```bash
-phobos-web [--config FILE] [--host H] [--port P] [--open] [--reload]
-phobos import "C:\Users\you\Pictures\2019"    # same as the Import page
-phobos import ~/trip --album "Summer trip"    # into an album (created if needed)
-phobos rescan
-phobos info
-phobos backup-db DEST
+uv run phobos-web [--config FILE] [--host H] [--port P] [--open] [--reload]
+uv run phobos import "C:\Users\you\Pictures\2019"    # same as the Import page
+uv run phobos import ~/trip --album "Summer trip"    # into an album (created if needed)
+uv run phobos rescan
+uv run phobos info
+uv run phobos backup-db DEST
 ```
 
-On Windows, run it from PowerShell, in the `phobos-app` folder, as `.venv\Scripts\phobos`.
+On Windows, run it from PowerShell, in the `phobos-app` folder, with `.venv\Scripts\phobos` for
+`uv run phobos`.
 
 ## Finding faces
 

@@ -23,9 +23,10 @@ web = [
     "python-multipart",
     "uvicorn",
 ]
+
+[dependency-groups]
 dev = [
     "phobos[web]",
-    "build",
     "httpx2",
     "pytest",
     "pytest-cov",
