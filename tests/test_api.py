@@ -502,6 +502,25 @@ def test_extra_allowed_hosts(no_ffmpeg):
         assert c.get("/api/info", headers={"Host": "192.168.1.20:8005"}).status_code == 200
 
 
+def test_answers_to_this_computers_names(no_ffmpeg):
+    no_ffmpeg.host, no_ffmpeg.allowed_hosts = "0.0.0.0", []
+    with TestClient(create_app(no_ffmpeg)) as c:
+
+        def status(host: str) -> int:
+            return c.get("/api/info", headers={"Host": host}).status_code
+
+        assert [status(h) for h in ("localhost:8005", "127.0.0.1", "[::1]:8005")] == [200] * 3
+        assert [status(h) for h in ("0.0.0.0:8005", "testserver", "192.168.1.20")] == [400] * 3
+
+
+@pytest.mark.parametrize("path", ["/", "/api/info", "/static/css/app.css", "/docs", "/nope"])
+@pytest.mark.parametrize("host", ["localhost:8005", "evil.example"])
+def test_no_other_site_can_frame_it(client: TestClient, path, host):
+    headers = client.get(path, headers={"Host": host}).headers
+    assert headers["X-Frame-Options"] == "DENY"
+    assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+
+
 def test_folders_endpoint(client: TestClient, src_dir: Path, no_ffmpeg):
     (src_dir / "Trip").mkdir()
     make_image(src_dir / "a.jpg")

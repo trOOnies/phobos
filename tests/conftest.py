@@ -90,6 +90,7 @@ def settings(tmp_path: Path) -> Settings:
         ffmpeg="",
         ffprobe="",
         import_workers=2,
+        allowed_hosts=["testserver"],  # the host of the TestClient
     )
 
 

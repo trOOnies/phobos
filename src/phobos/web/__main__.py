@@ -18,7 +18,13 @@ from pathlib import Path
 
 import uvicorn
 
-from phobos.config import Settings, load_settings
+from phobos.config import (
+    ALLOWED_HOSTS_ENV,
+    HOST_ENV,
+    WILDCARD_BINDS,
+    Settings,
+    load_settings,
+)
 from phobos.web.app import RELOAD_ENV, create_app
 
 APP_DIR = Path(__file__).resolve().parents[3]
@@ -128,6 +134,12 @@ def main(argv: list[str] | None = None) -> None:
             "app in a folder with another name, like phobos-app, or set library_dir in the config."
         )
 
+    if settings.host.strip("[]") in WILDCARD_BINDS and not settings.allowed_hosts:
+        print(
+            "Note: other devices can reach this address, but Phobos only answers to this\n"
+            "computer's own names. To open it from them, list the names or addresses you'll use\n"
+            f"in {ALLOWED_HOSTS_ENV}, separated by commas (or in allowed_hosts, in the config)."
+        )
     if args.open:
         open_when_up(url, lambda: answers(settings.host, settings.port))
     print(f"Phobos runs at {url} while this window is open (library: {settings.library_dir}).")
@@ -139,6 +151,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.config:
         # The factory re-reads settings in the reloaded worker process.
         os.environ["PHOBOS_CONFIG"] = args.config
+    os.environ[HOST_ENV] = settings.host  # a name the worker answers to
     # Tells the worker that Exit must stop the reloader process too (see app.stop_server).
     os.environ[RELOAD_ENV] = "1"
     uvicorn.run(

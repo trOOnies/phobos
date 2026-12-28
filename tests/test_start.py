@@ -23,7 +23,8 @@ def new_folder(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("PHOBOS_LIBRARY_DIR", str(tmp_path / "library"))
     monkeypatch.setenv("PHOBOS_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr("phobos.config.DEFAULT_CONFIG_PATH", tmp_path / "none.yaml")
-    monkeypatch.setenv(web.RELOAD_ENV, "")  # undone after the test
+    for name in (web.RELOAD_ENV, web.HOST_ENV, web.ALLOWED_HOSTS_ENV):
+        monkeypatch.setenv(name, "")  # undone after the test
     monkeypatch.setattr(web, "port_owner", lambda host, port: None)
     return tmp_path
 
@@ -107,6 +108,27 @@ def test_reload_runs_under_the_reloader(new_folder, monkeypatch):
     monkeypatch.setattr(web, "serve", lambda settings: pytest.fail("without the reloader"))
     web.main(["--reload"])
     assert runs == [("phobos.web.app:create_app", True)]
+
+
+@pytest.mark.parametrize(("host", "noted"), [("0.0.0.0", True), ("192.168.1.20", False)])
+def test_beyond_this_computer(new_folder, monkeypatch, capsys, host, noted):
+    served = []
+    monkeypatch.setattr(web, "serve", served.append)
+    # The worker of the reloader reads the settings again.
+    monkeypatch.setattr(web.uvicorn, "run", lambda app, **k: served.append(web.load_settings(None)))
+    for flags in ([], ["--reload"]):
+        web.main(["--host", host, *flags])
+        assert ("PHOBOS_ALLOWED_HOSTS" in capsys.readouterr().out) == noted
+        assert (host in served[-1].host_names()) != noted
+
+
+def test_allowed_hosts_from_the_environment(new_folder, monkeypatch, capsys):
+    monkeypatch.setattr(web, "serve", lambda settings: None)
+    monkeypatch.setenv("PHOBOS_ALLOWED_HOSTS", " Phobos.lan, 192.168.1.5,")
+    web.main(["--host", "0.0.0.0"])
+    assert "PHOBOS_ALLOWED_HOSTS" not in capsys.readouterr().out
+    names = web.load_settings(None).host_names()
+    assert names == ["localhost", "127.0.0.1", "::1", "phobos.lan", "192.168.1.5"]
 
 
 @pytest.fixture

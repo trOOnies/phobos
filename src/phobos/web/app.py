@@ -88,13 +88,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.stop_server = stop_server  # swapped out by __main__ and in tests
 
     # The server only listens on localhost, but any web page open in the browser
-    # can still send requests to it. Two cheap defences:
+    # can still send requests to it. Three cheap defences:
     #  * Host allowlist - blocks DNS-rebinding attacks.
     #  * A custom header on state-changing API calls - browsers won't send custom
     #    headers cross-origin without a CORS preflight, which we never approve.
-    hosts = ["localhost", "127.0.0.1", "[::1]", "testserver", *settings.allowed_hosts]
-    if settings.host not in ("127.0.0.1", "0.0.0.0", "localhost", "::"):
-        hosts.append(settings.host)
+    #  * No frames - so another site can't trick you into clicking in Phobos' own pages.
+    #    (A Host header has its IPv6 addresses in brackets.)
+    hosts = [f"[{name}]" if ":" in name else name for name in settings.host_names()]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
     @app.middleware("http")
@@ -106,6 +106,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ):
             return JSONResponse({"detail": "missing X-Phobos header"}, status_code=403)
         return await call_next(request)
+
+    # Added last, so it runs first: every response has them, refusals too.
+    @app.middleware("http")
+    async def refuse_frames(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        return response
 
     app.include_router(router)
     app.mount("/static", DevStaticFiles(directory=HERE / "static"), name="static")

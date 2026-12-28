@@ -5,7 +5,8 @@ Settings are resolved in this order (later wins):
 1. Built-in defaults.
 2. A YAML config file: ``--config``, else ``$PHOBOS_CONFIG``, else
    ``~/.config/phobos/config.yaml`` (only if it exists).
-3. Environment variables ``PHOBOS_LIBRARY_DIR`` / ``PHOBOS_DATA_DIR``.
+3. Environment variables ``PHOBOS_LIBRARY_DIR`` / ``PHOBOS_DATA_DIR``, and
+   ``PHOBOS_ALLOWED_HOSTS`` (separated by commas).
 
 Two directories matter:
 
@@ -32,6 +33,12 @@ import yaml
 from phobos import paths
 
 DEFAULT_CONFIG_PATH = Path("~/.config/phobos/config.yaml")
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")  # names that only ever mean this computer
+WILDCARD_BINDS = ("", "0.0.0.0", "::")  # "every address" when bound to: not names to allow
+# Set by ``phobos.web.__main__`` to its --host, for the worker of the reloader.
+HOST_ENV = "PHOBOS_HOST"
+ALLOWED_HOSTS_ENV = "PHOBOS_ALLOWED_HOSTS"
 
 # What a detection server can be asked to find (faces for now).
 DETECTOR_KINDS = ("faces",)
@@ -77,7 +84,7 @@ class Settings:
     # Photos Clean up checks at once (black borders, screens, posts...), each on a CPU
     # core; 0 means automatic: one per core, up to MAX_AUTO_ANALYSIS_WORKERS.
     analysis_workers: int = 0
-    # Extra Host header values to accept (e.g. a LAN IP if you bind to 0.0.0.0).
+    # More names to answer to (e.g. a LAN IP if you bind to 0.0.0.0), or "*" for any.
     allowed_hosts: list[str] = field(default_factory=list)
     # Detection servers by what they find, e.g. {"faces": "http://127.0.0.1:8010/detect"}
     # (see phobos.detect). Photos are sent to them, so keep them on this computer.
@@ -113,6 +120,14 @@ class Settings:
         self.data_dir = Path(self.data_dir).expanduser().resolve()
         self.ffmpeg = self.ffmpeg or shutil.which("ffmpeg")
         self.ffprobe = self.ffprobe or shutil.which("ffprobe")
+
+    def host_names(self) -> list[str]:
+        """The names Phobos answers to: this computer's, its ``host`` and ``allowed_hosts``."""
+        hosts = [*LOCAL_HOSTS, *self.allowed_hosts]
+        if self.host.strip("[]") not in WILDCARD_BINDS:
+            hosts.append(self.host)
+        names = (str(host).strip().strip("[]").lower() for host in hosts)
+        return list(dict.fromkeys(name for name in names if name))
 
     @property
     def db_path(self) -> Path:
@@ -193,8 +208,14 @@ def load_settings(config_path: str | Path | None = None, **overrides: Any) -> Se
         if unknown:
             raise ValueError(f"{path}: unknown settings {sorted(unknown)}")
         values.update(data)
-    for env, key in (("PHOBOS_LIBRARY_DIR", "library_dir"), ("PHOBOS_DATA_DIR", "data_dir")):
+    for env, key in (
+        ("PHOBOS_LIBRARY_DIR", "library_dir"),
+        ("PHOBOS_DATA_DIR", "data_dir"),
+        (HOST_ENV, "host"),
+    ):
         if os.environ.get(env):
             values[key] = os.environ[env]
+    if os.environ.get(ALLOWED_HOSTS_ENV):
+        values["allowed_hosts"] = os.environ[ALLOWED_HOSTS_ENV].split(",")
     values.update({k: v for k, v in overrides.items() if v is not None})
     return Settings(**values)

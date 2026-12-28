@@ -201,6 +201,11 @@ list (library location, port, thumbnail size, time zone...). Copy it to
 `~/.config/phobos/config.yaml` or pass `--config`. `PHOBOS_LIBRARY_DIR` and
 `PHOBOS_DATA_DIR` override the two paths.
 
+Phobos has no login, so it only answers to this computer's own names (`localhost`, `127.0.0.1`,
+`::1`) and its `--host`. To open it from another device, with `--host 0.0.0.0`, list the names or
+addresses you'll use in `PHOBOS_ALLOWED_HOSTS` (separated by commas, or `*` for any) or in
+`allowed_hosts` in the config: anyone who can reach it can then see and change your photos.
+
 Phobos also has a command line:
 
 ```bash
