@@ -7,6 +7,7 @@ name = "phobos"
 version = "0.1.0"
 description = "Personal app for managing your photos and videos"
 readme = "README.md"
+license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
@@ -61,18 +62,21 @@ line-length = 100
 target-version = "py310"
 src = ["src", "tests"]
 
+# The same rules in every project app (and two more groups here).
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "C4", "RUF", "PTH", "PL"]
 ignore = [
+    "B008",  # FastAPI's Depends(), Query()... belong in argument defaults
+    # Characters like × and … are meant, in strings, docstrings and comments
+    "RUF001",
+    "RUF002",
+    "RUF003",
+    # Of PTH and PL, which only phobos checks:
     "PLR0911",  # too many return statements
     "PLR0912",  # too many branches
     "PLR0913",  # too many arguments
     "PLR2004",  # magic values
-    "B008",     # FastAPI Depends()/Query() in defaults is idiomatic
 ]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["PLR0915", "PLC0415"]
-
-[tool.ruff.lint.isort]
-known-first-party = ["phobos", "conftest"]

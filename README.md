@@ -310,11 +310,11 @@ make format    # ruff format
 make check     # all of the above, without modifying files
 ```
 
-GitHub Actions runs the tests and the linter on Linux and Windows, with Python 3.10 and 3.13
-(`.github/workflows/tests.yml`). The `.bat` files are checked out with Windows line endings,
+GitHub Actions runs the tests, the linter and the format check on Linux and Windows, with Python
+3.10 and 3.13 (`.github/workflows/tests.yml`). The `.bat` files are checked out with Windows line endings,
 which `cmd` needs, whatever the system (`.gitattributes`).
 
 ## License
 
-Phobos is free software under the [GNU General Public License v3.0](LICENSE).
+Phobos is free software under the [GNU General Public License v3.0](LICENSE) or any later version.
 Source code and issues: <https://github.com/trOOnies/phobos>.

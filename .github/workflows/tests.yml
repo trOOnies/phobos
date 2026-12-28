@@ -1,4 +1,4 @@
-# The tests and the linter on Linux and Windows, where Phobos is used (on Windows, natively).
+# The tests, the linter and the formatting on Linux and Windows, where Phobos is used (on Windows, natively).
 name: Tests
 
 on:
@@ -28,5 +28,7 @@ jobs:
         run: uv sync --locked
       - name: Lint
         run: uv run --no-sync ruff check
+      - name: Formatting
+        run: uv run --no-sync ruff format --check
       - name: Test
         run: uv run --no-sync pytest -q
