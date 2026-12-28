@@ -232,7 +232,7 @@ def test_opens_the_browser_once_up(monkeypatch):
     [
         ("127.0.0.1", "http://127.0.0.1:80"),
         ("0.0.0.0", "http://127.0.0.1:80"),
-        ("::", "http://127.0.0.1:80"),
+        ("::", "http://[::1]:80"),
         ("[::1]", "http://[::1]:80"),
         ("localhost", "http://localhost:80"),
     ],
