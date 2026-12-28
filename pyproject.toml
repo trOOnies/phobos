@@ -14,7 +14,7 @@ dependencies = [
     "pyyaml",
     "pillow>=11",
     "pillow-heif>=0.18",
-    "tzdata; sys_platform == 'win32'",  # Windows has no time zone database of its own
+    "tzdata",  # Windows has no time zones of its own, and some Linux systems lack the older names
 ]
 
 [project.optional-dependencies]

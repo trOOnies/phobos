@@ -704,7 +704,7 @@ dependencies = [
     { name = "pillow-heif", version = "1.8.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pillow-heif", version = "1.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "pyyaml" },
-    { name = "tzdata", marker = "sys_platform == 'win32'" },
+    { name = "tzdata" },
 ]
 
 [package.optional-dependencies]
@@ -736,7 +736,7 @@ requires-dist = [
     { name = "pillow-heif", specifier = ">=0.18" },
     { name = "python-multipart", marker = "extra == 'web'" },
     { name = "pyyaml" },
-    { name = "tzdata", marker = "sys_platform == 'win32'" },
+    { name = "tzdata" },
     { name = "uvicorn", marker = "extra == 'web'" },
 ]
 provides-extras = ["web"]
