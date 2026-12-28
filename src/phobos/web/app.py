@@ -6,8 +6,10 @@ import logging
 import mimetypes
 import os
 import signal
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -16,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from phobos import __version__, repo
+from phobos import __version__, db, repo
 from phobos.config import Settings, load_settings
 from phobos.jobs import JobManager
 from phobos.library import Library
@@ -63,6 +65,16 @@ def stop_server() -> None:
     os.kill(target, signal.SIGTERM)
 
 
+def from_another_site(request: Request) -> bool:
+    """Whether the browser says that another site started this request, other than by a link."""
+    headers = request.headers
+    return headers.get("sec-fetch-site") not in (None, "same-origin", "none") and not (
+        request.method in SAFE_METHODS
+        and headers.get("sec-fetch-mode") == "navigate"
+        and headers.get("sec-fetch-dest") == "document"
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
 
@@ -83,15 +95,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         app.state.jobs.shutdown()
         library.close()
+        # Only the database: the photos and videos are plain files of their own.
+        try:
+            db.daily_backup(settings.db_path, settings.backups_dir, date.today())
+        except (OSError, sqlite3.Error):
+            log.exception("Phobos couldn't write today's backup")
 
     app = FastAPI(title="Phobos", version=__version__, lifespan=lifespan)
     app.state.stop_server = stop_server  # swapped out by __main__ and in tests
 
     # The server only listens on localhost, but any web page open in the browser
-    # can still send requests to it. Three cheap defences:
+    # can still send requests to it. Four cheap defences:
     #  * Host allowlist - blocks DNS-rebinding attacks.
     #  * A custom header on state-changing API calls - browsers won't send custom
     #    headers cross-origin without a CORS preflight, which we never approve.
+    #  * Nothing another site asks for, like your photos in an <img>, except following a
+    #    link here. Browsers say who asks in Sec-Fetch-*, at this computer's own names.
     #  * No frames - so another site can't trick you into clicking in Phobos' own pages.
     #    (A Host header has its IPv6 addresses in brackets.)
     hosts = [f"[{name}]" if ":" in name else name for name in settings.host_names()]
@@ -105,6 +124,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             and request.headers.get(CSRF_HEADER) != "1"
         ):
             return JSONResponse({"detail": "missing X-Phobos header"}, status_code=403)
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def refuse_other_sites(request: Request, call_next):
+        if from_another_site(request):
+            return JSONResponse({"detail": "other sites can't use Phobos"}, status_code=403)
         return await call_next(request)
 
     # Added last, so it runs first: every response has them, refusals too.

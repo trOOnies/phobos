@@ -165,6 +165,8 @@ def info(library: LibraryDep, conn: ConnDep) -> dict[str, Any]:
         "library_dir": str(s.library_dir),
         "library_dir_windows": to_windows_path(s.library_dir, distro),
         "data_dir": str(s.data_dir),
+        "backups_dir": str(s.backups_dir),
+        "backups_dir_windows": to_windows_path(s.backups_dir, distro),
         "video_thumbnails": bool(s.ffmpeg),
         "video_metadata": bool(s.ffprobe),
         "warnings": s.warnings(),

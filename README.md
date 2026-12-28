@@ -170,6 +170,11 @@ uv run phobos backup-db ~/backups/phobos-$(date +%F).db   # safe while Phobos is
 rsync -a ~/Phobos/ /mnt/d/Backups/Phobos/                 # your photos and videos
 ```
 
+Phobos also copies the database when it closes, to `backups/` in its data folder (the
+[table above](#where-your-photos-are-kept)): one copy a day, the last 14 kept. Closing its window instead
+of using the door skips it. To go back to one, close Phobos and put it in place of `phobos.db`,
+with that name.
+
 Prefer to keep the photos on another drive? Create `~/.config/phobos/config.yaml` (on Windows,
 `C:\Users\you\.config\phobos\config.yaml`) with:
 
@@ -258,8 +263,8 @@ returns the boxes as fractions of the picture, without tagging anyone. See
 ## Privacy
 
 Phobos only listens on your own computer (`127.0.0.1`), so other devices can't reach it.
-It also refuses requests that other websites open in your browser try to send it. Your
-pictures are never uploaded anywhere, and place names are looked up offline with a
+It also refuses requests that other websites open in your browser try to send it, so they
+can't show your photos either: only plain links to it work. Your pictures are never uploaded anywhere, and place names are looked up offline with a
 built-in list of towns, so your locations never leave your computer either. The one
 exception is a face detector you set up yourself: photos are sent to the address you give.
 Phobos warns you at startup if that address isn't on your own computer.
@@ -269,7 +274,8 @@ Phobos warns you at startup if that address isn't on your own computer.
 - **Backend:** Python with FastAPI and SQLite. Pillow and pillow-heif handle images, and
   `ffmpeg`/`ffprobe` handle video (a built-in MP4/MOV reader finds dates when ffprobe is missing).
 - **Frontend:** plain HTML, CSS and JavaScript. No framework, no build step, nothing to
-  `npm install`. It follows your system's light or dark theme and works in a half-width window.
+  `npm install`. It follows your system's light or dark theme, unless you pick one with the sun and moon
+  button, and works in a half-width window.
 - **Dates** come from the camera's EXIF data, then the video's own tags, then patterns in the
   file name (`IMG_20240715_143012`, `PXL_…`, `Screenshot_…`, WhatsApp `IMG-20240715-WA…`),
   and finally the file's modified time.

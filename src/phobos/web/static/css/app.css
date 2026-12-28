@@ -1,7 +1,9 @@
-/* Phobos - no framework, no build step. Tokens adapt to the OS light/dark preference. */
+/* Phobos - no framework, no build step. Tokens adapt to light and dark mode. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light dark; /* the system's, unless the top bar's button picked one (theme.js) */
+  &:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+  &:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
 
   --bg: light-dark(#f6f4f5, #121014);
   --surface: light-dark(#ffffff, #1c191f);
@@ -94,7 +96,7 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
   .brand:hover { background: var(--accent-soft); }
   .brand:hover img { transform: rotate(-18deg); }
 }
-@media (width < 1100px) { .brand { padding-inline-end: 8px; } }
+@media (width < 1240px) { .brand { padding-inline-end: 8px; } }
 .nav { display: flex; gap: 2px; }
 .nav a {
   display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px;
@@ -103,7 +105,7 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
 @media (hover: hover) { .nav a:hover { color: var(--text); } }
 .search {
-  flex: 1; display: flex; align-items: center; gap: 8px; max-width: 520px; margin-inline-start: auto;
+  flex: 1; display: flex; align-items: center; gap: 8px; min-width: 150px; max-width: 520px; margin-inline-start: auto;
   padding: 0 12px; height: 38px; border-radius: 999px;
   background: var(--surface-2); border: 1px solid var(--input-border); color: var(--muted);
 }
@@ -111,8 +113,9 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; color: var(--text); }
 .zoom input { width: 96px; }
 
-/* Half-width windows (~700-900px next to the browser's vertical tabs): icons only. */
-@media (width < 1100px) {
+/* Where the labels don't fit, and in half-width windows (~700-900px next to the browser's
+   vertical tabs): icons only. */
+@media (width < 1240px) {
   .nav a span, .brand span { display: none; }
   .nav a { padding: 8px; }
 }
@@ -545,8 +548,24 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border-radius: 
 
 /* ------------------------------------------------------------------ exit */
 
-.exit-btn { margin-inline-start: -4px; color: var(--muted); }
-@media (hover: hover) { .exit-btn:hover { color: var(--text); } }
+.exit-btn, .theme-btn { margin-inline-start: -4px; color: var(--muted); }
+@media (hover: hover) { :is(.exit-btn, .theme-btn):hover { color: var(--text); } }
+.exit-btn { margin-inline-start: -10px; }
+
+/* The sun in light mode, the moon in dark mode: the picked one, else the system's. */
+.theme-btn .sun, .theme-btn .moon { position: relative; display: block; }
+.theme-btn .moon { display: none; }
+.theme-btn svg { display: block; }
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-btn {
+  .sun { display: none; }
+  .moon { display: block; }
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-btn {
+    .sun { display: none; }
+    .moon { display: block; }
+  }
+}
 
 .exit-dialog .dialog-body { text-align: center; justify-items: center; }
 .exit-dialog .dialog-actions { justify-self: stretch; justify-content: center; }

@@ -138,6 +138,11 @@ class Settings:
         return self.data_dir / "cache"
 
     @property
+    def backups_dir(self) -> Path:
+        """The copies of the database, one a day."""
+        return self.data_dir / "backups"
+
+    @property
     def incoming_dir(self) -> Path:
         """Scratch space for browser uploads (same FS as data_dir)."""
         return self.data_dir / "incoming"

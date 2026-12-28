@@ -55,6 +55,26 @@ def test_mutations_require_custom_header(client: TestClient, seeded):
     assert client.get("/api/media", headers={"X-Phobos": ""}).status_code == 200
 
 
+@pytest.mark.parametrize("site", ["cross-site", "same-site"])
+def test_other_sites_only_link_here(client: TestClient, seeded, site):
+    def get(path: str, mode: str, dest: str) -> int:
+        headers = {"Sec-Fetch-Site": site, "Sec-Fetch-Mode": mode, "Sec-Fetch-Dest": dest}
+        return client.get(path, headers=headers).status_code
+
+    photo = f"/api/media/{seeded[-1]}/thumb"
+    assert client.get(photo, headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+    assert get(photo, "no-cors", "image") == 403
+    assert get("/", "navigate", "iframe") == 403
+    assert get("/", "navigate", "document") == 200
+
+
+def test_the_page_puts_the_picked_theme_back_before_it_shows(client: TestClient):
+    head = client.get("/").text.split("</head>")[0]
+    saved = 'localStorage.getItem("phobos-theme")'
+    assert head.index('<meta name="color-scheme"') < head.index(saved) < head.index("stylesheet")
+    assert 'const KEY = "phobos-theme";' in client.get("/static/js/theme.js").text
+
+
 def test_foreign_host_rejected(client: TestClient):
     assert client.get("/api/info", headers={"Host": "evil.example"}).status_code == 400
     assert client.get("/api/info", headers={"Host": "localhost:8005"}).status_code == 200
