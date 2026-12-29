@@ -18,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from conftest import LOCAL, make_image
+from conftest import make_image
 from phobos import detect
 from phobos.config import Settings
 
@@ -93,7 +93,7 @@ def client(no_ffmpeg: Settings, detector: FakeDetector):
     from phobos.web.app import create_app
 
     no_ffmpeg.detectors = {"faces": detector.url}
-    with TestClient(create_app(no_ffmpeg), base_url=LOCAL, headers={"X-Phobos": "1"}) as c:
+    with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}) as c:
         yield c
 
 
@@ -205,7 +205,7 @@ def test_detect_errors(client: TestClient, detector: FakeDetector, photos, src_d
 def test_without_a_detector(no_ffmpeg: Settings, src_dir: Path):
     from phobos.web.app import create_app
 
-    with TestClient(create_app(no_ffmpeg), base_url=LOCAL, headers={"X-Phobos": "1"}) as c:
+    with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}) as c:
         assert c.get("/api/info").json()["detectors"] == []
         mid = upload(c, make_image(src_dir / "a.jpg"))
         assert c.post(f"/api/media/{mid}/detect").status_code == 409
@@ -393,7 +393,7 @@ def path_client(no_ffmpeg: Settings, detector: FakeDetector):
 
     no_ffmpeg.detectors = {"faces": detector.url}
     no_ffmpeg.detector_input = "path"
-    with TestClient(create_app(no_ffmpeg), base_url=LOCAL, headers={"X-Phobos": "1"}) as c:
+    with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}) as c:
         yield c
 
 
@@ -458,7 +458,7 @@ def test_auto_sends_the_image_to_a_remote_detector(
     monkeypatch.setattr(config, "is_local_url", lambda url: False)
     no_ffmpeg.detectors = {"faces": detector.url}
     no_ffmpeg.detector_input = "auto"
-    with TestClient(create_app(no_ffmpeg), base_url=LOCAL, headers={"X-Phobos": "1"}) as c:
+    with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}) as c:
         mid = upload(c, make_image(src_dir / "a.jpg"))
         assert c.post(f"/api/media/{mid}/detect").json()["sent"] == "image"
     assert detector.requests[0]["type"] == "image/jpeg"

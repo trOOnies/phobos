@@ -97,18 +97,17 @@ Phobos and closes the window.
 ### Linux (and WSL)
 
 **1. Install it** (only the first time). In the terminal (the Ubuntu one, on WSL), inside the
-Phobos folder:
+Phobos folder (you need [uv](https://docs.astral.sh/uv/), which installs the right Python for you):
 
 ```bash
-python3 -m venv .venv && . .venv/bin/activate
-make install
+make install                 # uv sync
 sudo apt install ffmpeg      # optional: thumbnails and details for videos
 ```
 
 **2. Start it:**
 
 ```bash
-make serve                   # or: phobos-web (--open opens the browser too)
+make serve                   # or: uv run phobos-web (--open opens the browser too)
 ```
 
 **3. Open <http://localhost:8005>** in Firefox, Chrome or Edge (on Windows, if you use WSL).
@@ -156,8 +155,8 @@ Import and Help pages show you the exact path.
 ### Please keep a backup
 
 Copy your library and database somewhere safe from time to time. On Windows, copy the `Phobos`
-folder of your user folder with Explorer, and the database from PowerShell, in the `phobos-app`
-folder:
+folder of your user folder with Explorer, and download the database from *Where are my files?* in
+the Help, or copy it from PowerShell, in the `phobos-app` folder:
 
 ```powershell
 .venv\Scripts\phobos backup-db D:\Backups\phobos.db      # safe while Phobos is running
@@ -167,16 +166,14 @@ The Ubuntu side of WSL lives in a single virtual disk file that Windows backup t
 (File History, OneDrive) don't see, so there it matters even more:
 
 ```bash
-phobos backup-db ~/backups/phobos-$(date +%F).db   # safe while Phobos is running
-rsync -a ~/Phobos/ /mnt/d/Backups/Phobos/          # your photos and videos
+uv run phobos backup-db ~/backups/phobos-$(date +%F).db   # safe while Phobos is running
+rsync -a ~/Phobos/ /mnt/d/Backups/Phobos/                 # your photos and videos
 ```
 
-Each day you use it, Phobos also copies its database to `backups/phobos-YYYY-MM-DD.db`, in the
-folder the database is in, when it first starts and again when it closes, and keeps the last 14
-days. Leave with the door button or Ctrl+C: closing the window instead may leave that day's copy
-without what you did since the start. They have no photos and are on
-the same disk, so they don't replace the backups above. To go back to one, close Phobos, delete
-`phobos.db-wal` and `phobos.db-shm` if they are there, and put the copy in place of `phobos.db`.
+Phobos also copies the database when it closes, to `backups/` in its data folder (the
+[table above](#where-your-photos-are-kept)): one copy a day, the last 14 kept. Closing its window instead
+of using the door skips it. To go back to one, close Phobos and put it in place of `phobos.db`,
+with that name.
 
 Prefer to keep the photos on another drive? Create `~/.config/phobos/config.yaml` (on Windows,
 `C:\Users\you\.config\phobos\config.yaml`) with:
@@ -206,21 +203,26 @@ live in the database, so do back it up.
 Every setting is optional. See [`config.example.yaml`](config.example.yaml) for the full
 list (library location, port, thumbnail size, time zone...). Copy it to
 `~/.config/phobos/config.yaml` or pass `--config`. `PHOBOS_LIBRARY_DIR` and
-`PHOBOS_DATA_DIR` override the two paths, and `PHOBOS_ALLOWED_HOSTS` adds names or addresses,
-separated by commas, that Phobos answers to besides this computer's own.
+`PHOBOS_DATA_DIR` override the two paths.
+
+Phobos has no login, so it only answers to this computer's own names (`localhost`, `127.0.0.1`,
+`::1`) and its `--host`. To open it from another device, with `--host 0.0.0.0`, list the names or
+addresses you'll use in `PHOBOS_ALLOWED_HOSTS` (separated by commas, or `*` for any) or in
+`allowed_hosts` in the config: anyone who can reach it can then see and change your photos.
 
 Phobos also has a command line:
 
 ```bash
-phobos-web [--config FILE] [--host H] [--port P] [--open] [--reload]
-phobos import "C:\Users\you\Pictures\2019"    # same as the Import page
-phobos import ~/trip --album "Summer trip"    # into an album (created if needed)
-phobos rescan
-phobos info
-phobos backup-db DEST
+uv run phobos-web [--config FILE] [--host H] [--port P] [--open] [--reload]
+uv run phobos import "C:\Users\you\Pictures\2019"    # same as the Import page
+uv run phobos import ~/trip --album "Summer trip"    # into an album (created if needed)
+uv run phobos rescan
+uv run phobos info
+uv run phobos backup-db DEST
 ```
 
-On Windows, run it from PowerShell, in the `phobos-app` folder, as `.venv\Scripts\phobos`.
+On Windows, run it from PowerShell, in the `phobos-app` folder, with `.venv\Scripts\phobos` for
+`uv run phobos`.
 
 ## Finding faces
 
@@ -261,8 +263,8 @@ returns the boxes as fractions of the picture, without tagging anyone. See
 ## Privacy
 
 Phobos only listens on your own computer (`127.0.0.1`), so other devices can't reach it.
-It also refuses requests that other websites open in your browser try to send it. Your
-pictures are never uploaded anywhere, and place names are looked up offline with a
+It also refuses requests that other websites open in your browser try to send it, so they
+can't show your photos either: only plain links to it work. Your pictures are never uploaded anywhere, and place names are looked up offline with a
 built-in list of towns, so your locations never leave your computer either. The one
 exception is a face detector you set up yourself: photos are sent to the address you give.
 Phobos warns you at startup if that address isn't on your own computer.
@@ -272,7 +274,8 @@ Phobos warns you at startup if that address isn't on your own computer.
 - **Backend:** Python with FastAPI and SQLite. Pillow and pillow-heif handle images, and
   `ffmpeg`/`ffprobe` handle video (a built-in MP4/MOV reader finds dates when ffprobe is missing).
 - **Frontend:** plain HTML, CSS and JavaScript. No framework, no build step, nothing to
-  `npm install`. It follows your system's light or dark theme and works in a half-width window.
+  `npm install`. It follows your system's light or dark theme, unless you pick one with the sun and moon
+  button, and works in a half-width window.
 - **Dates** come from the camera's EXIF data, then the video's own tags, then patterns in the
   file name (`IMG_20240715_143012`, `PXL_…`, `Screenshot_…`, WhatsApp `IMG-20240715-WA…`),
   and finally the file's modified time.
@@ -291,7 +294,6 @@ Phobos warns you at startup if that address isn't on your own computer.
 src/phobos/
   config.py     settings (YAML + environment)
   db.py         SQLite connection, schema migrations, backup
-  daily_backup.py  the daily copies of the database
   repo.py       queries (media, albums, tags, people, places, timeline, metrics, cleanup)
   places.py     offline GPS -> city / region / country lookup (data/ holds the town list)
   metadata.py   EXIF / video / file name date extraction
@@ -314,11 +316,11 @@ make format    # ruff format
 make check     # all of the above, without modifying files
 ```
 
-GitHub Actions runs the tests and the linter on Linux and Windows, with Python 3.10 and 3.13
-(`.github/workflows/tests.yml`). The `.bat` files are checked out with Windows line endings,
+GitHub Actions runs the tests, the linter and the format check on Linux and Windows, with Python
+3.10 and 3.13 (`.github/workflows/tests.yml`). The `.bat` files are checked out with Windows line endings,
 which `cmd` needs, whatever the system (`.gitattributes`).
 
 ## License
 
-Phobos is free software under the [GNU General Public License v3.0](LICENSE).
+Phobos is free software under the [GNU General Public License v3.0](LICENSE) or any later version.
 Source code and issues: <https://github.com/trOOnies/phobos>.

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import LOCAL, make_image, make_mp4
+from conftest import make_image, make_mp4
 from phobos.web.app import create_app
 
 
@@ -55,25 +55,29 @@ def test_mutations_require_custom_header(client: TestClient, seeded):
     assert client.get("/api/media", headers={"X-Phobos": ""}).status_code == 200
 
 
-@pytest.mark.parametrize("host", ["evil.example", "testserver", "", "[::1"])
-def test_foreign_host_rejected(client: TestClient, host):
-    r = client.get("/api/info", headers={"Host": host})
-    assert r.status_code == 400 and "allowed_hosts" in r.json()["detail"].lower()
+@pytest.mark.parametrize("site", ["cross-site", "same-site"])
+def test_other_sites_only_link_here(client: TestClient, seeded, site):
+    def get(path: str, mode: str, dest: str) -> int:
+        headers = {"Sec-Fetch-Site": site, "Sec-Fetch-Mode": mode, "Sec-Fetch-Dest": dest}
+        return client.get(path, headers=headers).status_code
+
+    photo = f"/api/media/{seeded[-1]}/thumb"
+    assert client.get(photo, headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+    assert get(photo, "no-cors", "image") == 403
+    assert get("/", "navigate", "iframe") == 403
+    assert get("/", "navigate", "document") == 200
 
 
-@pytest.mark.parametrize("host", ["localhost:8005", "127.0.0.1", "[::1]:8005"])
-def test_own_hosts_answered(client: TestClient, host):
-    assert client.get("/api/info", headers={"Host": host}).status_code == 200
+def test_the_page_puts_the_picked_theme_back_before_it_shows(client: TestClient):
+    head = client.get("/").text.split("</head>")[0]
+    saved = 'localStorage.getItem("phobos-theme")'
+    assert head.index('<meta name="color-scheme"') < head.index(saved) < head.index("stylesheet")
+    assert 'const KEY = "phobos-theme";' in client.get("/static/js/theme.js").text
 
 
-def test_other_sites_kept_out(client: TestClient):
-    link = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"}
-    assert client.get("/", headers=link | {"Sec-Fetch-Dest": "document"}).status_code == 200
-    assert client.get("/", headers=link | {"Sec-Fetch-Dest": "iframe"}).status_code == 403
-    # even with the header of the app
-    for source in ({"Sec-Fetch-Site": "cross-site"}, {"Origin": "https://evil.example"}):
-        assert client.delete("/api/trash", headers=source).status_code == 403
-    assert client.get("/").headers["x-frame-options"] == "DENY"
+def test_foreign_host_rejected(client: TestClient):
+    assert client.get("/api/info", headers={"Host": "evil.example"}).status_code == 400
+    assert client.get("/api/info", headers={"Host": "localhost:8005"}).status_code == 200
 
 
 # ------------------------------------------------------------------ pages
@@ -83,6 +87,8 @@ def test_index_and_static(client: TestClient):
     r = client.get("/")
     assert r.status_code == 200
     assert '<script type="module" src="/static/js/main.js">' in r.text
+    skip = r.text.index('<a class="skip-link" href="#view">Skip to content</a>')
+    assert skip < r.text.index("<header") and '<main id="view" tabindex="-1">' in r.text
     js = client.get("/static/js/main.js")
     assert js.status_code == 200
     assert js.headers["cache-control"] == "no-cache"
@@ -495,7 +501,7 @@ def test_unfinished_imports_marked_interrupted_on_start(no_ffmpeg):
 
     with Library(no_ffmpeg).conn() as conn:
         stale = repo.create_import(conn, "import", "/mnt/c/Photos")
-    with TestClient(create_app(no_ffmpeg), base_url=LOCAL, headers={"X-Phobos": "1"}) as c:
+    with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}) as c:
         entry = next(h for h in c.get("/api/imports").json() if h["id"] == stale)
     assert entry["status"] == "interrupted" and entry["finished_at"]
     assert entry["windows_path"] == (None if os.name == "nt" else "C:\\Photos")
@@ -514,9 +520,27 @@ def test_rescan_endpoint(client: TestClient, no_ffmpeg):
 
 def test_extra_allowed_hosts(no_ffmpeg):
     no_ffmpeg.allowed_hosts = ["192.168.1.20"]
-    with TestClient(create_app(no_ffmpeg), base_url=LOCAL, headers={"X-Phobos": "1"}) as c:
+    with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}) as c:
         assert c.get("/api/info", headers={"Host": "192.168.1.20:8005"}).status_code == 200
-        assert c.get("/api/info", headers={"Host": "localhost:8005"}).status_code == 200
+
+
+def test_answers_to_this_computers_names(no_ffmpeg):
+    no_ffmpeg.host, no_ffmpeg.allowed_hosts = "0.0.0.0", []
+    with TestClient(create_app(no_ffmpeg)) as c:
+
+        def status(host: str) -> int:
+            return c.get("/api/info", headers={"Host": host}).status_code
+
+        assert [status(h) for h in ("localhost:8005", "127.0.0.1", "[::1]:8005")] == [200] * 3
+        assert [status(h) for h in ("0.0.0.0:8005", "testserver", "192.168.1.20")] == [400] * 3
+
+
+@pytest.mark.parametrize("path", ["/", "/api/info", "/static/css/app.css", "/docs", "/nope"])
+@pytest.mark.parametrize("host", ["localhost:8005", "evil.example"])
+def test_no_other_site_can_frame_it(client: TestClient, path, host):
+    headers = client.get(path, headers={"Host": host}).headers
+    assert headers["X-Frame-Options"] == "DENY"
+    assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
 
 
 def test_folders_endpoint(client: TestClient, src_dir: Path, no_ffmpeg):

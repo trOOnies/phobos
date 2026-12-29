@@ -12,6 +12,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 
 MIGRATIONS: list[str] = [
@@ -299,11 +300,30 @@ def init_db(db_path: Path) -> None:
 
 
 def backup(db_path: Path, dest: Path) -> None:
-    """Consistent online copy of the database (safe while the app runs)."""
+    """Consistent online copy of the database, one self-contained file (safe while the app
+    runs)."""
     src = connect(db_path)
     dst = sqlite3.connect(dest)
     try:
         src.backup(dst)
+        dst.execute("PRAGMA journal_mode = DELETE")  # no -wal file next to the copy
     finally:
         dst.close()
         src.close()
+
+
+BACKUPS_KEPT = 14
+
+
+def daily_backup(db_path: Path, folder: Path, day: date, keep: int = BACKUPS_KEPT) -> Path:
+    """The copy of ``day`` in ``folder`` (``phobos-YYYY-MM-DD.db``, replaced by a later one of the
+    same day), keeping the ``keep`` latest. Written next to its final name first, so a copy cut
+    short never replaces a good one."""
+    folder.mkdir(parents=True, exist_ok=True)
+    final = folder / f"phobos-{day.isoformat()}.db"
+    partial = final.with_suffix(".partial")
+    backup(db_path, partial)
+    partial.replace(final)
+    for old in sorted(folder.glob("phobos-????-??-??.db"))[:-keep]:
+        old.unlink()
+    return final

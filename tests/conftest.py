@@ -10,7 +10,6 @@ from PIL import ExifTags, Image
 from phobos.config import Settings
 from phobos.library import Library
 
-LOCAL = "http://127.0.0.1"  # the app only answers to this computer's names
 MP4_EPOCH = datetime(1904, 1, 1, tzinfo=timezone.utc)
 
 
@@ -91,6 +90,7 @@ def settings(tmp_path: Path) -> Settings:
         ffmpeg="",
         ffprobe="",
         import_workers=2,
+        allowed_hosts=["testserver"],  # the host of the TestClient
     )
 
 
@@ -114,7 +114,7 @@ def client(no_ffmpeg: Settings):
     from phobos.web.app import create_app
 
     app = create_app(no_ffmpeg)
-    with TestClient(app, base_url=LOCAL, headers={"X-Phobos": "1"}) as c:
+    with TestClient(app, headers={"X-Phobos": "1"}) as c:
         yield c
 
 

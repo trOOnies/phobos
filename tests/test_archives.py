@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import LOCAL, make_image
+from conftest import make_image
 from phobos import archives
 from phobos.jobs import JobManager
 from phobos.library import Library
@@ -274,7 +274,7 @@ def test_leftover_scratch_cleared_on_start(no_ffmpeg):
     lib = Library(no_ffmpeg)
     (lib.zip_scratch() / "old.zip").write_bytes(b"x")
     (no_ffmpeg.incoming_dir / "zip-old.jpg").write_bytes(b"x")
-    with TestClient(create_app(no_ffmpeg), base_url=LOCAL, headers={"X-Phobos": "1"}):
+    with TestClient(create_app(no_ffmpeg), headers={"X-Phobos": "1"}):
         pass
     assert not list(no_ffmpeg.incoming_dir.glob("zip*/*")) and not list(
         no_ffmpeg.incoming_dir.glob("zip-*")

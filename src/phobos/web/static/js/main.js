@@ -15,9 +15,10 @@ import { filesFromDrop, importAlbum, renderImport, resumeImports, uploader } fro
 import { renderMetrics } from "./metrics.js";
 import { invalidatePeople, kindIcon, kindLabel, personForm, pickCover, renderPeople } from "./people.js";
 import { editPlace, invalidatePlaces, placeFilter, shortPlace } from "./places.js";
+import { themeFromOtherTab, toggleTheme } from "./theme.js";
 import {
-  albumToast, button, confirmDialog, debounce, dismissSticky, formatMonth, formatShortMonth, h, icon, plural, promptDialog,
-  toast, toastError,
+  albumToast, button, confirmDialog, debounce, dismissSticky, formatMonth, formatShortMonth, h, icon, isEnter, plural,
+  promptDialog, toast, toastError,
 } from "./ui.js";
 import { Viewer } from "./viewer.js";
 
@@ -456,6 +457,7 @@ async function helpView(topic) {
   const page = document.getElementById("help-template").content.cloneNode(true);
   page.querySelector('[data-help="url"]').textContent = location.origin;
   const lib = page.querySelector('[data-help="library"]');
+  const backups = page.querySelector('[data-help="backups"]');
   const topics = [...page.querySelectorAll(".help-page")];
   const idx = Math.max(0, topics.findIndex((t) => t.dataset.topic === topic));
   const title = (t) => t.querySelector("h2").textContent;
@@ -481,8 +483,11 @@ async function helpView(topic) {
     const info = await api.get("/api/info");
     lib.textContent = info.library_dir_windows || info.library_dir;
     if (info.library_dir_windows) lib.title = info.library_dir;
+    backups.textContent = info.backups_dir_windows || info.backups_dir;
+    if (info.backups_dir_windows) backups.title = info.backups_dir;
   } catch (err) {
     lib.textContent = "~/Phobos (default)";
+    backups.textContent = "~/.local/share/phobos/backups (default)";
     toastError(err);
   }
 }
@@ -728,7 +733,7 @@ listen(document.getElementById("album-new-name"), "keydown", (e) => {
     if (first) { e.preventDefault(); first.focus(); }
     return;
   }
-  if (e.key !== "Enter" || e.isComposing) return;
+  if (!isEnter(e)) return;
   e.preventDefault();
   if (e.currentTarget.value.trim()) document.getElementById("album-picker").close("new");
 });
@@ -826,6 +831,10 @@ listen(window, "phobos:library-changed", () => {
   if (["library", "photos", "videos", "favorites"].includes(parseRoute().name) && !current.grid?.selecting) render();
 });
 listen(window, "hashchange", render);
+listen(document.querySelector(".skip-link"), "click", (e) => {
+  e.preventDefault(); // the #hash is the router's: following the link would open the library
+  view.focus();
+});
 // Going to another tab closes the results waiting to be read (moving within one doesn't).
 let lastTab = parseRoute().name;
 listen(window, "hashchange", () => {
@@ -845,6 +854,8 @@ listen(window, "phobos:faces-found", () => {
 // Other modules (e.g. the duplicates list) open items in the viewer with a grid-like list.
 listen(window, "phobos:view", (e) => viewer.open(e.detail.grid, e.detail.index));
 
+listen(document.getElementById("theme-btn"), "click", toggleTheme);
+listen(window, "storage", themeFromOtherTab);
 listen(document.getElementById("exit-btn"), "click", () => exitApp(() => {
   dispose(); // stops the current view's timers (e.g. import progress polling)
   app.abort();

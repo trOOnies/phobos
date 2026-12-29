@@ -3,7 +3,7 @@
 // browser "upload all files from this folder?" prompt and nothing goes over HTTP.
 
 import { api, qs } from "./api.js";
-import { h, icon, plural } from "./ui.js";
+import { h, icon, isEnter, plural } from "./ui.js";
 
 const dialog = document.getElementById("folder-picker");
 const rootsBox = dialog.querySelector("#fp-roots");
@@ -71,7 +71,7 @@ upBtn.addEventListener("click", () => current?.parent && open(current.parent));
 pathInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     e.preventDefault(); // navigate, don't submit the dialog
-    if (pathInput.value.trim()) open(pathInput.value.trim());
+    if (isEnter(e) && pathInput.value.trim()) open(pathInput.value.trim());
   }
 });
 list.addEventListener("keydown", (e) => {

@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import ExifTags, Image
 
-from conftest import LOCAL, make_image, make_mp4
+from conftest import make_image, make_mp4
 from phobos import formats
 from phobos.config import Settings
 
@@ -259,7 +259,7 @@ def video_client(settings: Settings):
     from phobos.web.app import create_app
 
     assert settings.ffmpeg
-    with TestClient(create_app(settings), base_url=LOCAL, headers={"X-Phobos": "1"}) as c:
+    with TestClient(create_app(settings), headers={"X-Phobos": "1"}) as c:
         yield c
 
 

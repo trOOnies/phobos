@@ -1,4 +1,4 @@
-# The tests and the linter on Linux and Windows, where Phobos is used (on Windows, natively).
+# The tests, the linter and the formatting on Linux and Windows, where Phobos is used (on Windows, natively).
 name: Tests
 
 on:
@@ -21,15 +21,14 @@ jobs:
         python: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-          cache: pip
       - name: Install
-        run: python -m pip install -e ".[dev]"
+        run: uv sync --locked
       - name: Lint
-        run: ruff check
-      - name: Format
-        run: ruff format --check
+        run: uv run --no-sync ruff check
+      - name: Formatting
+        run: uv run --no-sync ruff format --check
       - name: Test
-        run: python -m pytest -q
+        run: uv run --no-sync pytest -q
